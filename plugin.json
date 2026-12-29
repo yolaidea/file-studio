@@ -1,0 +1,12 @@
+{
+  "name": "file-studio",
+  "displayName": "文件工作台 (File Studio)",
+  "version": "1.0.0",
+  "description": "统一轻重分离的文件预览与编辑工作台：70+ 代码/文本格式秒开秒存（含 SHA-256 自动定位与绑定）、Markdown/HTML/SVG 分屏实时预览、CSV/XLSX 表格直接编辑保存、Word/PPT/PDF 常驻引擎高速预览，以及接入本机 Python/C/C++/Node/PowerShell 环境直接运行代码看输出。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "在文件工作台打开当前项目的 README.md 或 HTML 并分屏预览",
+    "在右侧边栏打开并运行一段 Python 或 C 代码看输出",
+    "打开一份 Excel 表格直接编辑单元格或预览 PDF/PPT 文档"
+  ]
+}

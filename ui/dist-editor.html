@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>文件工作台 · File Studio</title>
+<style>
+  :root {
+    --fs-bg: #ffffff;
+    --fs-bg-sub: #f8f8fa;
+    --fs-fg: #1f2329;
+    --fs-muted: #646a73;
+    --fs-border: rgba(15, 23, 42, 0.08);
+    --fs-accent: #2563eb;
+    --fs-accent-bg: rgba(37, 99, 235, 0.08);
+    --fs-ok: #059669;
+    --fs-warn: #d97706;
+    --fs-err: #dc2626;
+    --fs-font-size: 13px;
+    --fs-line-height: 20px;
+  }
+  [data-theme="dark"], .dark {
+    --fs-bg: #14171d;
+    --fs-bg-sub: #1a1e26;
+    --fs-fg: #e5e7eb;
+    --fs-muted: #9ca3af;
+    --fs-border: rgba(255, 255, 255, 0.09);
+    --fs-accent: #60a5fa;
+    --fs-accent-bg: rgba(96, 165, 250, 0.14);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--fs-bg); color: var(--fs-fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    overflow: hidden;
+  }
+  .fs-app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+  .fs-bar {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+    padding: 6px 8px;
+    background: var(--fs-bg-sub);
+    border-bottom: 1px solid var(--fs-border);
+    flex-shrink: 0;
+  }
+  .fs-path-input {
+    flex: 1 1 180px; min-width: 120px;
+    height: 27px; padding: 0 8px;
+    border-radius: 6px; border: 1px solid var(--fs-border);
+    background: var(--fs-bg); color: var(--fs-fg);
+    font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    outline: none;
+  }
+  .fs-path-input:focus { border-color: var(--fs-accent); }
+  .fs-btn {
+    height: 27px; padding: 0 9px; border-radius: 6px;
+    border: 1px solid var(--fs-border);
+    background: var(--fs-bg); color: var(--fs-fg);
+    font-size: 12px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .fs-btn:hover { background: var(--fs-accent-bg); }
+  .fs-btn.primary { background: var(--fs-accent); color: #fff; border-color: var(--fs-accent); }
+  .fs-btn.warn { background: rgba(217, 119, 6, 0.14); color: var(--fs-warn); border-color: rgba(217, 119, 6, 0.4); }
+  .fs-btn.run { background: rgba(5, 150, 105, 0.14); color: var(--fs-ok); border-color: rgba(5, 150, 105, 0.4); font-weight: 600; }
+  .fs-btn.stop { background: rgba(220, 38, 38, 0.14); color: var(--fs-err); border-color: rgba(220, 38, 38, 0.4); font-weight: 600; }
+  .fs-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .fs-select {
+    height: 27px; padding: 0 6px; border-radius: 6px;
+    border: 1px solid var(--fs-border);
+    background: var(--fs-bg); color: var(--fs-fg); font-size: 11.5px;
+  }
+  .fs-seg {
+    display: inline-flex; padding: 2px; border-radius: 7px;
+    background: rgba(128, 128, 128, 0.12); gap: 1px;
+  }
+  .fs-seg button {
+    border: none; background: transparent; color: var(--fs-muted);
+    font-size: 11.5px; padding: 3px 8px; border-radius: 5px; cursor: pointer;
+  }
+  .fs-seg button.active {
+    background: var(--fs-bg); color: var(--fs-fg); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+  }
+  .fs-group { display: none; align-items: center; gap: 4px; }
+  .fs-dirty-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--fs-warn); display: none; flex-shrink: 0; }
+  .fs-dirty-dot.show { display: inline-block; }
+
+  .fs-subbar {
+    display: none; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 5px 8px; background: var(--fs-bg-sub);
+    border-bottom: 1px solid var(--fs-border); font-size: 12px; flex-shrink: 0;
+  }
+  .fs-subbar.open { display: flex; }
+  .fs-subbar input {
+    height: 25px; padding: 0 8px; border-radius: 5px;
+    border: 1px solid var(--fs-border); background: var(--fs-bg); color: var(--fs-fg);
+    font-size: 12px; outline: none;
+  }
+  .fs-toast {
+    display: none; padding: 6px 10px; font-size: 12px;
+    border-bottom: 1px solid var(--fs-border); flex-shrink: 0;
+  }
+  .fs-toast.show { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .fs-toast.ok { background: rgba(5, 150, 105, 0.1); color: var(--fs-ok); }
+  .fs-toast.warn { background: rgba(217, 119, 6, 0.12); color: var(--fs-warn); }
+  .fs-toast.err { background: rgba(220, 38, 38, 0.1); color: var(--fs-err); }
+
+  .fs-tabbar {
+    height: 29px; display: flex; align-items: stretch;
+    background: var(--fs-bg-sub); border-bottom: 1px solid var(--fs-border);
+    flex-shrink: 0; overflow: hidden;
+  }
+  .fs-tabs-scroll {
+    flex: 1; min-width: 0; display: flex; align-items: stretch;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  }
+  .fs-tabs-scroll::-webkit-scrollbar { display: none; }
+  .fs-tab {
+    display: inline-flex; align-items: center; gap: 5px;
+    max-width: 180px; min-width: 72px; padding: 0 8px 0 10px;
+    border: none; border-right: 1px solid var(--fs-border);
+    border-bottom: 2px solid transparent;
+    background: transparent; color: var(--fs-muted);
+    font-size: 11.5px; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .fs-tab:hover { background: var(--fs-accent-bg); color: var(--fs-fg); }
+  .fs-tab.active {
+    background: var(--fs-bg); color: var(--fs-fg); font-weight: 600;
+    border-bottom-color: var(--fs-accent);
+  }
+  .fs-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fs-tab-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--fs-warn); flex-shrink: 0; }
+  .fs-tab-close {
+    width: 15px; height: 15px; line-height: 14px; text-align: center;
+    border-radius: 4px; font-size: 12px; color: var(--fs-muted);
+    opacity: 0; flex-shrink: 0;
+  }
+  .fs-tab:hover .fs-tab-close, .fs-tab.active .fs-tab-close { opacity: 0.75; }
+  .fs-tab-close:hover { opacity: 1; background: rgba(128,128,128,0.22); color: var(--fs-fg); }
+  .fs-tab-add {
+    width: 28px; border: none; border-left: 1px solid var(--fs-border);
+    background: transparent; color: var(--fs-muted); cursor: pointer; font-size: 15px; flex-shrink: 0;
+  }
+  .fs-tab-add:hover { background: var(--fs-accent-bg); color: var(--fs-fg); }
+
+  .fs-body-row { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .fs-tree-pane {
+    display: none; flex-direction: column; width: 215px; flex-shrink: 0;
+    background: var(--fs-bg-sub); border-right: 1px solid var(--fs-border);
+    min-height: 0; overflow: hidden;
+  }
+  .fs-tree-pane.open { display: flex; }
+  .fs-tree-head {
+    display: flex; align-items: center; gap: 4px; padding: 5px 6px;
+    border-bottom: 1px solid var(--fs-border); flex-shrink: 0;
+  }
+  .fs-tree-path {
+    flex: 1; min-width: 0; font-size: 11px; color: var(--fs-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .fs-tree-list { flex: 1; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
+  .fs-tree-item {
+    display: flex; align-items: center; gap: 6px; padding: 4px 7px;
+    border: none; border-radius: 5px; background: transparent; color: var(--fs-fg);
+    font-size: 12px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden;
+  }
+  .fs-tree-item:hover { background: var(--fs-accent-bg); }
+  .fs-tree-item.active { background: var(--fs-accent-bg); color: var(--fs-accent); font-weight: 600; }
+  .fs-tree-item.is-dir { color: var(--fs-fg); font-weight: 500; }
+  .fs-tree-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .fs-tree-icon { width: 14px; text-align: center; font-size: 11px; color: var(--fs-muted); flex-shrink: 0; }
+  .fs-tree-empty { padding: 12px 8px; font-size: 11.5px; color: var(--fs-muted); }
+
+  .fs-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .fs-home {
+    flex: 1; padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  }
+  .fs-home h3 { margin: 0; font-size: 15px; }
+  .fs-home p { margin: 0; font-size: 12px; color: var(--fs-muted); line-height: 1.5; }
+  .fs-recent-list { display: flex; flex-direction: column; gap: 6px; }
+  .fs-recent-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    border-radius: 8px; border: 1px solid var(--fs-border);
+    background: var(--fs-bg-sub); cursor: pointer; text-align: left; color: inherit;
+  }
+  .fs-recent-item:hover { border-color: var(--fs-accent); }
+  .fs-badge {
+    font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px;
+    color: #fff; background: #64748b; flex-shrink: 0;
+  }
+  .fs-badge.k-pdf { background: #dc2626; }
+  .fs-badge.k-word { background: #2563eb; }
+  .fs-badge.k-ppt { background: #ea580c; }
+  .fs-badge.k-excel, .fs-badge.k-csv { background: #16a34a; }
+  .fs-badge.k-markdown { background: #7c3aed; }
+  .fs-badge.k-html, .fs-badge.k-svg { background: #0891b2; }
+  .fs-badge.k-image { background: #db2777; }
+  .fs-recent-name { font-size: 12.5px; font-weight: 600; }
+  .fs-recent-path {
+    font-size: 11px; color: var(--fs-muted);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  .fs-workspace { flex: 1; min-height: 0; display: none; overflow: hidden; }
+  .fs-editor-pane { flex: 1 1 100%; min-width: 0; display: flex; overflow: hidden; }
+  .fs-gutter {
+    width: 44px; padding: 10px 6px 10px 0;
+    background: var(--fs-bg-sub); color: var(--fs-muted);
+    border-right: 1px solid var(--fs-border);
+    text-align: right; user-select: none; overflow: hidden;
+    font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: var(--fs-font-size); line-height: var(--fs-line-height); white-space: pre; flex-shrink: 0;
+  }
+  .fs-gutter-inner { will-change: transform; }
+  .fs-code-stack {
+    position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; background: var(--fs-bg);
+  }
+  .fs-highlight {
+    position: absolute; inset: 0; margin: 0; padding: 10px 12px;
+    overflow: hidden; pointer-events: none;
+    font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: var(--fs-font-size); line-height: var(--fs-line-height);
+    tab-size: 2; white-space: pre; color: var(--fs-fg);
+  }
+  .fs-highlight-inner { will-change: transform; white-space: pre; }
+  .fs-textarea {
+    position: relative; z-index: 1;
+    width: 100%; height: 100%;
+    padding: 10px 12px; margin: 0; border: none; outline: none; resize: none;
+    background: var(--fs-bg); color: var(--fs-fg);
+    font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: var(--fs-font-size); line-height: var(--fs-line-height);
+    tab-size: 2; white-space: pre; overflow: auto;
+  }
+  .fs-textarea.hl-on {
+    color: transparent; caret-color: var(--fs-fg); background: transparent;
+  }
+  .tok-kw { color: #7c3aed; font-weight: 600; }
+  .tok-str { color: #059669; }
+  .tok-cmt { color: #94a3b8; font-style: italic; }
+  .tok-num { color: #d97706; }
+  .tok-tag { color: #2563eb; }
+  [data-theme="dark"] .tok-kw, .dark .tok-kw { color: #c084fc; }
+  [data-theme="dark"] .tok-str, .dark .tok-str { color: #4ade80; }
+  [data-theme="dark"] .tok-cmt, .dark .tok-cmt { color: #64748b; }
+  [data-theme="dark"] .tok-num, .dark .tok-num { color: #fbbf24; }
+  [data-theme="dark"] .tok-tag, .dark .tok-tag { color: #60a5fa; }
+  .fs-splitter {
+    width: 5px; cursor: col-resize; background: var(--fs-border);
+    flex-shrink: 0; display: none;
+  }
+  .fs-splitter:hover { background: var(--fs-accent); }
+  .fs-preview-pane {
+    flex: 1 1 50%; min-width: 0; display: none; flex-direction: column;
+    background: var(--fs-bg); overflow: hidden;
+  }
+  .fs-md {
+    flex: 1; overflow: auto; padding: 14px 18px; line-height: 1.65; font-size: 13.5px;
+  }
+  .fs-md h1, .fs-md h2, .fs-md h3 { margin: 0.7em 0 0.35em; }
+  .fs-md pre { background: var(--fs-bg-sub); padding: 10px; border-radius: 6px; overflow: auto; border: 1px solid var(--fs-border); }
+  .fs-md code { background: var(--fs-bg-sub); padding: 1px 4px; border-radius: 4px; font-family: ui-monospace, Consolas, monospace; }
+  .fs-md pre code { background: transparent; padding: 0; }
+  .fs-md table { border-collapse: collapse; margin: 8px 0; }
+  .fs-md th, .fs-md td { border: 1px solid var(--fs-border); padding: 5px 9px; }
+  .fs-md blockquote { margin: 6px 0; padding: 4px 12px; border-left: 3px solid var(--fs-accent); color: var(--fs-muted); }
+  .fs-html-frame { flex: 1; width: 100%; border: none; background: #fff; }
+  .fs-svg-wrap {
+    flex: 1; display: none; align-items: center; justify-content: center; overflow: auto; padding: 16px;
+    background-image: linear-gradient(45deg, #e5e7eb 25%, transparent 25%), linear-gradient(-45deg, #e5e7eb 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e5e7eb 75%), linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+    background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  }
+  .fs-svg-wrap img { max-width: 100%; max-height: 100%; }
+
+  .fs-csv-pane { flex: 1; display: none; flex-direction: column; overflow: hidden; }
+  .fs-csv-bar { padding: 5px 8px; border-bottom: 1px solid var(--fs-border); background: var(--fs-bg-sub); flex-shrink: 0; }
+  .fs-csv-wrap { flex: 1; overflow: auto; }
+  .fs-csv-table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+  .fs-csv-table tbody tr { height: 26px; }
+  .fs-csv-table th, .fs-csv-table td { border: 1px solid var(--fs-border); padding: 2px 8px; min-width: 64px; height: 26px; max-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+  .fs-csv-table tr.fs-csv-spacer td { border: none; padding: 0; height: auto; max-height: none; pointer-events: none; }
+  .fs-csv-table th { background: var(--fs-bg-sub); color: var(--fs-muted); font-weight: 600; position: sticky; top: 0; z-index: 1; }
+  .fs-csv-table td:focus { outline: 2px solid var(--fs-accent); outline-offset: -2px; background: var(--fs-accent-bg); white-space: pre-wrap; overflow: visible; }
+
+  @keyframes fs-pulse {
+    0%, 100% { opacity: 0.45; }
+    50% { opacity: 0.9; }
+  }
+  .fs-loading {
+    flex: 1; padding: 22px 24px; display: flex; flex-direction: column; gap: 12px;
+    background: var(--fs-bg);
+  }
+  .fs-skel-title {
+    width: 38%; max-width: 260px; height: 18px; border-radius: 6px;
+    background: var(--fs-border); animation: fs-pulse 1.2s ease-in-out infinite;
+  }
+  .fs-skel-line {
+    height: 13px; border-radius: 5px;
+    background: var(--fs-border); animation: fs-pulse 1.2s ease-in-out infinite;
+  }
+  .fs-skel-tip {
+    margin-top: 6px; font-size: 12px; color: var(--fs-muted);
+  }
+
+  .fs-image-view {
+    flex: 1; display: none; flex-direction: column; align-items: center; justify-content: center;
+    padding: 16px; gap: 10px; overflow: auto; background: var(--fs-bg-sub);
+  }
+  .fs-image-view img { max-width: 100%; max-height: calc(100% - 36px); border-radius: 6px; box-shadow: 0 2px 12px rgba(0,0,0,0.14); }
+
+  .fs-console {
+    display: none; flex-direction: column; height: 220px; flex-shrink: 0;
+    border-top: 2px solid var(--fs-border); background: var(--fs-bg-sub);
+  }
+  .fs-console.open { display: flex; }
+  .fs-console-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 4px 8px; border-bottom: 1px solid var(--fs-border); font-size: 11.5px;
+  }
+  .fs-shell-bar {
+    display: flex; align-items: center; gap: 5px;
+    padding: 4px 8px; border-bottom: 1px solid var(--fs-border); background: var(--fs-bg);
+    flex-shrink: 0;
+  }
+  .fs-shell-bar input {
+    flex: 1; min-width: 120px; height: 24px; padding: 0 7px;
+    border-radius: 5px; border: 1px solid var(--fs-border);
+    background: var(--fs-bg-sub); color: var(--fs-fg);
+    font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; outline: none;
+  }
+  .fs-shell-bar input:focus { border-color: var(--fs-accent); }
+  .fs-console-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+  .fs-stdin {
+    width: 150px; border: none; border-right: 1px solid var(--fs-border);
+    padding: 6px 8px; resize: none; outline: none; font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px; background: var(--fs-bg); color: var(--fs-fg);
+  }
+  .fs-out-wrap {
+    flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: auto; background: var(--fs-bg);
+  }
+  .fs-out {
+    margin: 0; padding: 6px 10px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-word; color: var(--fs-fg);
+  }
+  .fs-out.has-err { color: var(--fs-err); }
+  .fs-console-imgs {
+    display: flex; flex-wrap: wrap; gap: 8px; padding: 0 10px 8px;
+  }
+  .fs-console-imgs img {
+    max-width: 100%; max-height: 220px; border-radius: 6px;
+    border: 1px solid var(--fs-border); background: #fff; cursor: zoom-in;
+  }
+
+  .fs-status {
+    height: 23px; padding: 0 10px; background: var(--fs-bg-sub);
+    border-top: 1px solid var(--fs-border);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--fs-muted); flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+<div class="fs-app">
+  <div class="fs-bar">
+    <button class="fs-btn" id="treeBtn" title="目录树 (Ctrl+B)">目录</button>
+    <span class="fs-dirty-dot" id="dirtyDot" title="未保存修改"></span>
+    <input class="fs-path-input" id="pathInput" placeholder="输入任意本地文件绝对路径回车打开…" spellcheck="false" />
+    <button class="fs-btn" id="openBtn">打开</button>
+    <button class="fs-btn warn" id="bindBtn" style="display:none;">绑定/另存为</button>
+    <button class="fs-btn primary" id="saveBtn" disabled title="Ctrl+S">保存</button>
+    <div class="fs-group" id="modeGroup">
+      <div class="fs-seg">
+        <button id="modeCodeBtn">源码</button>
+        <button id="modeSplitBtn">分屏</button>
+        <button id="modePreviewBtn">预览</button>
+      </div>
+    </div>
+    <div class="fs-group" id="runGroup">
+      <select class="fs-select" id="runtimeSelect" title="选择本机运行环境"></select>
+      <button class="fs-btn run" id="runBtn" title="Ctrl+Enter">▶ 运行</button>
+      <button class="fs-btn stop" id="stopBtn" style="display:none;">■ 停止</button>
+    </div>
+    <button class="fs-btn" id="consoleToggleBtn" title="打开输出与轻量命令框">终端/输出</button>
+    <button class="fs-btn" id="reloadBtn" disabled title="重新加载">↻</button>
+    <button class="fs-btn" id="findBtn" disabled title="查找/替换 (Ctrl+F)">查找</button>
+    <button class="fs-btn" id="revealBtn" disabled title="在资源管理器中定位">定位</button>
+    <button class="fs-btn" id="fontBtn" title="切换字号">A</button>
+    <button class="fs-btn" id="homeBtn">首页</button>
+  </div>
+
+  <div class="fs-subbar" id="bindBar">
+    <span>绑定本地路径：</span>
+    <input id="bindPathInput" style="flex:1;min-width:200px;" placeholder="例如 C:\path\to\your\file.py" />
+    <button class="fs-btn primary" id="bindConfirmBtn">绑定并保存</button>
+    <button class="fs-btn" id="bindCancelBtn">取消</button>
+  </div>
+
+  <div class="fs-subbar" id="findBar">
+    <input id="findInput" style="width:180px;" placeholder="查找…" />
+    <button class="fs-btn" id="findPrevBtn">↑</button>
+    <button class="fs-btn" id="findNextBtn">↓</button>
+    <input id="replaceInput" style="width:160px;" placeholder="替换为…" />
+    <button class="fs-btn" id="replaceBtn">替换</button>
+    <button class="fs-btn" id="replaceAllBtn">全部</button>
+    <span id="findCount" style="color:var(--fs-muted);"></span>
+    <button class="fs-btn" id="findCloseBtn">×</button>
+  </div>
+
+  <div class="fs-toast" id="toast"><span id="toastText"></span><span id="toastActions" style="display:flex;gap:5px;"></span></div>
+
+  <div class="fs-tabbar" id="tabBar" style="display:none;">
+    <div class="fs-tabs-scroll" id="tabsList"></div>
+    <button class="fs-tab-add" id="tabAddBtn" title="首页 / 最近文件">+</button>
+  </div>
+
+  <div class="fs-body-row">
+    <aside class="fs-tree-pane" id="treePane">
+      <div class="fs-tree-head">
+        <button class="fs-btn" id="treeUpBtn" title="上一级目录" style="height:22px;padding:0 6px;">↑</button>
+        <span class="fs-tree-path" id="treePath" title="">目录</span>
+        <button class="fs-btn" id="treeRefreshBtn" title="刷新目录" style="height:22px;padding:0 6px;">↻</button>
+      </div>
+      <div class="fs-tree-list" id="treeList"></div>
+    </aside>
+
+    <div class="fs-main">
+    <div class="fs-loading" id="loadingView" style="display:none;">
+      <div class="fs-skel-title"></div>
+      <div class="fs-skel-line" style="width:72%"></div>
+      <div class="fs-skel-line" style="width:88%"></div>
+      <div class="fs-skel-line" style="width:55%"></div>
+      <div class="fs-skel-tip" id="loadingTip">正在读取文件…</div>
+    </div>
+
+    <div class="fs-home" id="homeView">
+      <h3>文件工作台 (File Studio)</h3>
+      <p>统一轻重分离架构：支持 70+ 代码/文本格式秒开秒存、Markdown/HTML/SVG 分屏实时预览、CSV/TSV 表格编辑，并可直接调用本机 Python / PyTorch / GCC / G++ / Node / PowerShell 运行代码看输出。</p>
+      <div class="fs-recent-list" id="recentList"></div>
+    </div>
+
+    <div class="fs-image-view" id="imageView">
+      <img id="previewImg" alt="图片预览" />
+      <div id="imageMeta" style="font-size:12px;color:var(--fs-muted);"></div>
+    </div>
+
+    <div class="fs-workspace" id="workspace">
+      <div class="fs-editor-pane" id="editorPane">
+        <div class="fs-gutter" id="gutter"><div class="fs-gutter-inner" id="gutterInner">1</div></div>
+        <div class="fs-code-stack">
+          <pre class="fs-highlight" id="highlightLayer" aria-hidden="true"><div class="fs-highlight-inner" id="highlightInner"></div></pre>
+          <textarea class="fs-textarea" id="editor" spellcheck="false" wrap="off"></textarea>
+        </div>
+      </div>
+      <div class="fs-splitter" id="splitter"></div>
+      <div class="fs-preview-pane" id="previewPane">
+        <div class="fs-md" id="mdPreview" style="display:none;"></div>
+        <iframe class="fs-html-frame" id="htmlPreview" sandbox="allow-scripts" style="display:none;"></iframe>
+        <div class="fs-svg-wrap" id="svgPreview"></div>
+        <div class="fs-csv-pane" id="csvPane">
+          <div class="fs-csv-bar"><button class="fs-btn" id="csvToolbar">+ 添加一行</button></div>
+          <div class="fs-csv-wrap" id="csvTableWrap"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="fs-console" id="consolePane">
+      <div class="fs-console-head">
+        <span id="consoleMeta">运行输出 / 轻量终端</span>
+        <div style="display:flex;gap:4px;">
+          <button class="fs-btn" style="height:22px;font-size:11px;" id="consoleClearBtn">清空</button>
+          <button class="fs-btn" style="height:22px;font-size:11px;" id="consoleCloseBtn">×</button>
+        </div>
+      </div>
+      <div class="fs-shell-bar">
+        <span style="font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--fs-muted);">PS&gt;</span>
+        <input id="shellInput" placeholder="输入单次 PowerShell 命令回车执行（↑↓ 翻历史，如 dir / pip list）" spellcheck="false" />
+        <button class="fs-btn run" style="height:24px;font-size:11px;" id="shellRunBtn">执行</button>
+        <button class="fs-btn stop" style="height:24px;font-size:11px;display:none;" id="shellStopBtn">停止</button>
+      </div>
+      <div class="fs-console-body">
+        <textarea class="fs-stdin" id="stdinInput" placeholder="可选 stdin 输入…"></textarea>
+        <div class="fs-out-wrap">
+          <pre class="fs-out" id="consoleOut"></pre>
+          <div class="fs-console-imgs" id="consoleImages"></div>
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+
+  <div class="fs-status">
+    <span id="statusLeft">就绪</span>
+    <span id="statusRight">UTF-8</span>
+  </div>
+</div>
+<script>(()=>{var an="2026-01-26";function Je(e){let t=document.documentElement;t.setAttribute("data-theme",e),t.style.colorScheme=e}function Qe(e,t=document.documentElement){for(let[n,s]of Object.entries(e))s!==void 0&&t.style.setProperty(n,s)}var Pe=class{_appInfo;_capabilities;_hostContext;_nextId=1;_pending=new Map;_connected=!1;_listener=null;ontoolinput;ontoolresult;onhostcontextchanged;constructor(t,n={}){this._appInfo=t,this._capabilities=n}getHostContext(){return this._hostContext}_sendRaw(t){window.parent.postMessage(t,"*")}_request(t,n,s=12e4){let o=this._nextId++;return new Promise((r,l)=>{let d=window.setTimeout(()=>{this._pending.delete(o),l(new Error(`MCP request timeout: ${t}`))},s);this._pending.set(o,{resolve:r,reject:l,timer:d});let u={jsonrpc:"2.0",id:o,method:t};n!==void 0&&(u.params=n),this._sendRaw(u)})}_notify(t,n){let s={jsonrpc:"2.0",method:t};n!==void 0&&(s.params=n),this._sendRaw(s)}async connect(){if(!this._connected){this._connected=!0,this._listener=t=>{if(t.source&&t.source!==window.parent)return;let n=t.data;if(!(!n||typeof n!="object"||n.jsonrpc!=="2.0")){if(n.id!==void 0&&("result"in n||"error"in n)){let s=this._pending.get(Number(n.id));if(!s)return;this._pending.delete(Number(n.id)),window.clearTimeout(s.timer),n.error?s.reject(new Error(n.error?.message||JSON.stringify(n.error))):s.resolve(n.result);return}if(n.id!==void 0&&typeof n.method=="string"){(n.method==="ping"||n.method==="ui/resource-teardown")&&this._sendRaw({jsonrpc:"2.0",id:n.id,result:{}});return}n.method==="ui/notifications/tool-input"?this.ontoolinput?.(n.params):n.method==="ui/notifications/tool-result"?this.ontoolresult?.(n.params):n.method==="ui/notifications/host-context-changed"&&(this._hostContext={...this._hostContext,...n.params||{}},this.onhostcontextchanged?.(n.params))}},window.addEventListener("message",this._listener);try{let t=await this._request("ui/initialize",{appCapabilities:this._capabilities,appInfo:this._appInfo,protocolVersion:an},15e3);t&&typeof t=="object"&&(this._hostContext=t.hostContext),this._notify("ui/notifications/initialized")}catch(t){throw this._connected=!1,this._listener&&(window.removeEventListener("message",this._listener),this._listener=null),t}}}callServerTool(t){return this._request("tools/call",t)}readServerResource(t){return this._request("resources/read",t)}};var Nt=performance.now(),ee=null,Ct=!1;function Tt(e,t){let n=[];return!Ct&&ee!==null&&(n.push(`\u542F ${ee}ms`),Ct=!0),e!==void 0&&n.push(`\u8BFB ${e}ms`),n.push(`\u5237 ${t}ms`),n.join(" \xB7 ")}var a=e=>document.getElementById(e),Dt=a("treeBtn"),Mt=a("tabBar"),Ye=a("tabsList"),ln=a("tabAddBtn"),cn=a("treePane"),Ut=a("treeUpBtn"),Et=a("treePath"),dn=a("treeRefreshBtn"),V=a("treeList"),P=a("pathInput"),yt=a("dirtyDot"),un=a("openBtn"),te=a("bindBtn"),G=a("saveBtn"),A=a("reloadBtn"),ne=a("findBtn"),F=a("revealBtn"),pn=a("fontBtn"),mn=a("homeBtn"),Me=a("modeGroup"),zt=a("modeCodeBtn"),se=a("modeSplitBtn"),oe=a("modePreviewBtn"),$e=a("runGroup"),Q=a("runtimeSelect"),lt=a("runBtn"),ct=a("stopBtn"),fn=a("consoleToggleBtn"),ie=a("findBar"),j=a("findInput"),Ot=a("replaceInput"),gn=a("findPrevBtn"),hn=a("findNextBtn"),yn=a("replaceBtn"),vn=a("replaceAllBtn"),wn=a("findCloseBtn"),kt=a("findCount"),k=a("bindBar"),Y=a("bindPathInput"),bn=a("bindConfirmBtn"),xn=a("bindCancelBtn"),Bt=a("toast"),Ln=a("toastText"),$t=a("toastActions"),X=a("loadingView"),Cn=a("loadingTip"),Ee=a("homeView"),et=a("recentList"),re=a("imageView"),me=a("previewImg"),Tn=a("imageMeta"),W=a("workspace"),je=a("editorPane"),Xn=a("gutter"),qt=a("gutterInner"),Wn=a("highlightLayer"),dt=a("highlightInner"),c=a("editor"),Vt=a("splitter"),Ne=a("previewPane"),ye=a("mdPreview"),tt=a("htmlPreview"),nt=a("svgPreview"),St=a("csvPane"),Mn=a("csvToolbar"),ae=a("csvTableWrap"),Se=a("consolePane"),I=a("consoleMeta"),En=a("stdinInput"),b=a("consoleOut"),ve=a("consoleImages"),kn=a("consoleClearBtn"),Bn=a("consoleCloseBtn"),fe=a("shellInput"),ut=a("shellRunBtn"),pt=a("shellStopBtn"),De=a("statusLeft"),st=a("statusRight"),$n=20,f=[],h=null,U=!1,z="",Oe=null,mt=[],Sn=new Set([".xlsx",".xls",".xlsm",".ods",".pdf",".docx",".doc",".rtf",".odt",".pptx",".ppt",".odp"]),Ht=[12,13,14,15,16],vt=[19,20,22,23,25],Z=1,i=null,L="",R=!1,Ue=!1,Ae=null,ge=-1,ue=0,He="code",Kt=[],we=null,be=null,O=[],_=-1,ot=null,xe=null,ke=0,it=null,le=[""],q=-1,Le=-1,_t="",It=0,E="",J=[],Hn=4e4,Rt=28,_n=new Set([".py",".pyw",".c",".h",".cpp",".cc",".cxx",".hpp",".hh",".cs",".java",".kt",".go",".rs",".js",".mjs",".cjs",".ts",".tsx",".jsx",".vue",".svelte",".html",".htm",".xml",".svg",".css",".scss",".less",".json",".jsonc",".yaml",".yml",".toml",".sql",".sh",".bash",".ps1",".md",".mdx"]);function In(e,t){let n=N(e);if(t===".html"||t===".htm"||t===".xml"||t===".svg"||t===".vue"||t===".svelte")return n.replace(/(&lt;!--[\s\S]*?--&gt;)/g,'<span class="tok-cmt">$1</span>').replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g,'<span class="tok-str">$1</span>').replace(/(&lt;\/?[a-zA-Z0-9_-]+)/g,'<span class="tok-tag">$1</span>');let s=t===".py"||t===".pyw"||t===".sh"||t===".bash"||t===".ps1"||t===".yaml"||t===".yml"||t===".toml",o=s?"(#[^\\n]*)":"(\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)",r=s?"def|class|import|from|as|return|if|elif|else|for|while|break|continue|pass|try|except|finally|with|lambda|yield|True|False|None|and|or|not|in|is|async|await|function|param|foreach":"const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|class|struct|typedef|enum|interface|type|export|import|from|default|try|catch|finally|throw|new|async|await|true|false|null|undefined|int|char|float|double|void|long|short|unsigned|signed|include|define|static|public|private|protected|select|from|where|insert|update|delete|create|table",l=new RegExp(`${o}|(&quot;(?:\\\\.|[^&]|&(?!quot;))*?&quot;|&#39;(?:\\\\.|[^&]|&(?!#39;))*?&#39;)|\\b(${r})\\b|\\b(\\d+(?:\\.\\d+)?)\\b`,"g");return n.replace(l,(d,u,p,m,g)=>u?`<span class="tok-cmt">${u}</span>`:p?`<span class="tok-str">${p}</span>`:m?`<span class="tok-kw">${m}</span>`:g?`<span class="tok-num">${g}</span>`:d)}function Pt(){let e=vt[Z]||20,t=Math.max(0,q)*e-c.scrollTop;qt.style.transform=`translate3d(0, ${t}px, 0)`,dt.style.transform=`translate3d(${-c.scrollLeft}px, ${t}px, 0)`}function de(e=!1){let t=vt[Z]||20,n=le.length,s=c.scrollTop,o=c.clientHeight||600,r=Math.max(0,Math.floor(s/t)),l=Math.min(n,Math.ceil((s+o)/t)),d=i?S(i.name):"";if(!e&&q>=0&&_t===d&&It===n&&r>=q+(q===0?0:8)&&l<=Le-(Le>=n?0:8)){Pt();return}let u=Math.max(0,r-Rt),p=Math.min(n,l+Rt),m="";for(let w=u;w<p;w++)m+=`${w+1}
+`;qt.textContent=m;let g=le.slice(u,p).join(`
+`);!!(i&&i.kind!=="image"&&_n.has(d)&&g.length<=Hn)?(c.classList.add("hl-on"),dt.innerHTML=In(g,d)+`
+`):(c.classList.remove("hl-on"),dt.innerHTML=""),q=u,Le=p,_t=d,It=n,Pt()}var Rn=new Set([".py",".pyw",".c",".cpp",".cc",".cxx",".js",".mjs",".cjs",".ps1"]),Gt=new Set([".png",".jpg",".jpeg",".gif",".webp",".bmp",".ico"]),Pn={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".gif":"image/gif",".webp":"image/webp",".bmp":"image/bmp",".ico":"image/x-icon"},ft="";function An(e){let t=atob(e),n=new Uint8Array(t.length);for(let s=0;s<t.length;s++)n[s]=t.charCodeAt(s);return n}var y=new Pe({name:"File Studio",version:"1.0.0"},{});function S(e){let t=String(e||"").toLowerCase().match(/(\.[a-z0-9]+)$/);return t?t[1]:""}function Ke(e,t){if(t&&t!=="text")return t;let n=S(e);return Gt.has(n)?"image":n===".md"||n===".mdx"?"markdown":n===".html"||n===".htm"?"html":n===".svg"?"svg":n===".csv"||n===".tsv"?"csv":"text"}function qe(e=0){return e<1024?`${e} B`:e<1024*1024?`${(e/1024).toFixed(1)} KB`:`${(e/1024/1024).toFixed(2)} MB`}function N(e){return String(e??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;")}function v(e,t="ok",n=!1,s){if(Ae&&(window.clearTimeout(Ae),Ae=null),Bt.className=`fs-toast show ${t}`,Ln.textContent=e,$t.innerHTML="",s&&s.length)for(let o of s){let r=document.createElement("button");r.className="fs-btn",r.textContent=o.label,r.onclick=()=>o.onClick(),$t.appendChild(r)}n||(Ae=window.setTimeout(()=>{Bt.className="fs-toast"},3e3))}function pe(e){let t=N(e);return t=t.replace(/`([^`]+)`/g,"<code>$1</code>"),t=t.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>"),t=t.replace(/\*([^*]+)\*/g,"<em>$1</em>"),t=t.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>'),t}function rt(e){let t=e.replace(/\r\n/g,`
+`).split(`
+`),n=[],s=!1,o=[],r=!1,l=[],d=()=>{r&&(n.push("</ul>"),r=!1)},u=()=>{l.length&&(n.push("<table>"),l.forEach((p,m)=>{if(m===1&&p.every($=>/^:?-+:?$/.test($.trim())))return;let g=m===0?"th":"td";n.push("<tr>"+p.map($=>`<${g}>${pe($.trim())}</${g}>`).join("")+"</tr>")}),n.push("</table>"),l=[])};for(let p of t){if(p.trim().startsWith("```")){d(),u(),s?(s=!1,n.push(`<pre><code>${N(o.join(`
+`))}</code></pre>`)):(s=!0,o=[]);continue}if(s){o.push(p);continue}if(/^\s*\|.*\|\s*$/.test(p)){d();let g=p.trim().replace(/^\||\|$/g,"").split("|");l.push(g);continue}else u();let m=p.match(/^(#{1,6})\s+(.*)$/);if(m){d();let g=m[1].length;n.push(`<h${g}>${pe(m[2])}</h${g}>`);continue}if(/^[-*+]\s+/.test(p.trim())){r||(n.push("<ul>"),r=!0),n.push(`<li>${pe(p.trim().replace(/^[-*+]\s+/,""))}</li>`);continue}if(/^>\s?/.test(p)){d(),n.push(`<blockquote>${pe(p.replace(/^>\s?/,""))}</blockquote>`);continue}if(/^---+$/.test(p.trim())){d(),n.push("<hr/>");continue}if(!p.trim()){d();continue}d(),n.push(`<p>${pe(p)}</p>`)}return s&&n.push(`<pre><code>${N(o.join(`
+`))}</code></pre>`),d(),u(),n.join(`
+`)}function Fn(e,t){let n=[],s=[],o="",r=!1,l=e.replace(/\r\n/g,`
+`);for(let d=0;d<l.length;d++){let u=l[d];r?u==='"'&&l[d+1]==='"'?(o+='"',d++):u==='"'?r=!1:o+=u:u==='"'?r=!0:u===t?(s.push(o),o=""):u===`
+`?(s.push(o),n.push(s),s=[],o=""):o+=u}return(o.length>0||s.length>0)&&(s.push(o),n.push(s)),n.length?n:[[""]]}function Xt(e,t){return e.map(n=>n.map(s=>{let o=String(s??"");return o.includes('"')||o.includes(`
+`)||o.includes(t)?`"${o.replace(/"/g,'""')}"`:o}).join(t)).join(`
+`)}var x=[],gt=",",Ce=1,Te=null,he=-1,ze=-1,at=null,Fe=26,At=10;function Wt(e=!1){if(!Te)return;let t=x.length,n=ae.scrollTop,s=ae.clientHeight||500,o=Math.max(0,Math.floor(n/Fe)),r=Math.min(t,Math.ceil((n+s)/Fe));if(!e&&he>=0&&o>=he+(he===0?0:3)&&r<=ze-(ze>=t?0:3))return;let l=Math.max(0,o-At),d=Math.min(t,r+At);he=l,ze=d;let u=document.createDocumentFragment();if(l>0){let p=document.createElement("tr");p.className="fs-csv-spacer";let m=document.createElement("td");m.colSpan=Ce+1,m.style.height=`${l*Fe}px`,p.appendChild(m),u.appendChild(p)}for(let p=l;p<d;p++){let m=x[p]||[],g=document.createElement("tr");g.dataset.r=String(p);let $=document.createElement("th");$.textContent=String(p+1),g.appendChild($);for(let w=0;w<Ce;w++){let M=document.createElement("td");M.contentEditable="true",M.dataset.c=String(w),M.textContent=m[w]??"",g.appendChild(M)}u.appendChild(g)}if(d<t){let p=document.createElement("tr");p.className="fs-csv-spacer";let m=document.createElement("td");m.colSpan=Ce+1,m.style.height=`${(t-d)*Fe}px`,p.appendChild(m),u.appendChild(p)}Te.innerHTML="",Te.appendChild(u)}function Zt(){if(!i)return;gt=S(i.name)===".tsv"?"	":",",x=Fn(c.value,gt),Ce=Math.max(1,...x.map(o=>o.length));let e=document.createElement("table");e.className="fs-csv-table";let t=document.createElement("thead"),n=document.createElement("tr"),s=document.createElement("th");s.textContent="#",n.appendChild(s);for(let o=0;o<Ce;o++){let r=document.createElement("th");r.textContent=String.fromCharCode(65+o%26)+(o>=26?String(Math.floor(o/26)):""),n.appendChild(r)}t.appendChild(n),e.appendChild(t),Te=document.createElement("tbody"),e.appendChild(Te),ae.innerHTML="",ae.appendChild(e),he=-1,ze=-1,Wt(!0)}ae.addEventListener("scroll",()=>{at===null&&(at=window.requestAnimationFrame(()=>{at=null,Wt(!1)}))});ae.addEventListener("input",e=>{let t=e.target?.closest("td[data-c]"),n=t?.closest("tr[data-r]");if(!t||!n)return;let s=Number(n.dataset.r),o=Number(t.dataset.c);if(!(!Number.isFinite(s)||!Number.isFinite(o)||!x[s])){for(;x[s].length<=o;)x[s].push("");x[s][o]=t.textContent||"",c.value=Xt(x,gt),le=c.value.split(`
+`),de(!0),T(c.value!==L)}});function jn(e){let t=`<script>
+(function(){
+  function send(level, args){
+    try {
+      parent.postMessage({ __fsConsole: true, level: level, text: Array.from(args).map(function(a){
+        if (typeof a === 'object') { try { return JSON.stringify(a); } catch(e) { return String(a); } }
+        return String(a);
+      }).join(' ') }, '*');
+    } catch(e){}
+  }
+  ['log','warn','error'].forEach(function(lv){
+    var orig = console[lv];
+    console[lv] = function(){ send(lv, arguments); return orig && orig.apply(console, arguments); };
+  });
+  window.addEventListener('error', function(e){ send('error', [e.message || 'Script error']); });
+})();
+<\/script>`;return/<head[^>]*>/i.test(e)?e.replace(/<head[^>]*>/i,n=>`${n}
+${t}`):t+`
+`+e}window.addEventListener("message",e=>{if(e.data&&e.data.__fsConsole){let t=String(e.data.level||"log").toUpperCase();J.push(`[HTML ${t}] ${e.data.text}`),J.length>100&&J.shift(),Se.classList.contains("open")&&(b.textContent=J.join(`
+`),I.textContent="HTML \u9884\u89C8\u63A7\u5236\u53F0")}});function wt(){xe!==null&&(window.clearTimeout(xe),xe=null)}function Ft(e,t,n){let s=Math.min(e.length,n),o=!1;for(let r=t;r<s;r++)e[r].trim().startsWith("```")&&(o=!o);for(;o&&s<e.length;)e[s].trim().startsWith("```")&&(o=!1),s++;return s}function Nn(e,t){wt();let n=e.replace(/\r\n/g,`
+`).split(`
+`);if(n.length<=150){ye.innerHTML=rt(e);return}let s=0,o=Ft(n,s,120);ye.innerHTML=rt(n.slice(s,o).join(`
+`)),s=o;let r=()=>{if(t!==ke||s>=n.length)return;let l=Ft(n,s,s+150);ye.insertAdjacentHTML("beforeend",rt(n.slice(s,l).join(`
+`))),s=l,s<n.length&&(xe=window.setTimeout(r,0))};s<n.length&&(xe=window.setTimeout(r,0))}function Jt(e=++ke){if(!i||He==="code")return;let t=Ke(i.name,i.kind);if(ye.style.display="none",tt.style.display="none",nt.style.display="none",St.style.display="none",t==="markdown")ye.style.display="block",Nn(c.value,e);else if(t==="html")J=[],tt.style.display="block",tt.srcdoc=jn(c.value);else if(t==="svg"){nt.style.display="flex";let n=btoa(unescape(encodeURIComponent(c.value)));nt.innerHTML=`<img src="data:image/svg+xml;base64,${n}" alt="SVG \u9884\u89C8" />`}else t==="csv"&&(St.style.display="flex",Zt())}function Ge(){He!=="code"&&(ot&&window.clearTimeout(ot),ot=window.setTimeout(()=>Jt(++ke),180))}function K(e){He=e,wt();let t=++ke;zt.classList.toggle("active",e==="code"),se.classList.toggle("active",e==="split"),oe.classList.toggle("active",e==="preview"),je.style.display=e==="preview"?"none":"flex",Vt.style.display=e==="split"?"block":"none",Ne.style.display=e==="code"?"none":"flex",e==="code"?je.style.flex="1 1 auto":e==="split"?(je.style.flex="1 1 50%",Ne.style.flex="1 1 50%"):Ne.style.flex="1 1 auto",e!=="code"&&window.requestAnimationFrame(()=>{t===ke&&Jt(t)})}function _e(){le=c.value.split(`
+`),de(!0)}function C(){if(!i){De.textContent="\u5C31\u7EEA",st.textContent="UTF-8";return}let e=E?` \xB7 ${E}`:"";if(i.kind==="image"){De.textContent=`${i.name} \xB7 \u56FE\u7247\u9884\u89C8`,st.textContent=`${qe(i.size)}${e}`;return}let t=c.selectionStart||0,s=c.value.slice(0,t).split(`
+`),o=s.length,r=s[s.length-1].length+1,l=i.path?"":" [\u672A\u7ED1\u5B9A\u8DEF\u5F84]";De.textContent=`${i.name}${R?" \u2022 \u672A\u4FDD\u5B58":""}${l} \xB7 \u884C ${o}, \u5217 ${r}`,st.textContent=`${i.encoding||"UTF-8"} \xB7 ${i.eol||"LF"} \xB7 ${qe(i.size)}${e}`}function T(e){R=e,yt.classList.toggle("show",R);let t=!!(i&&i.kind!=="image");G.disabled=!t||!R||Ue,t&&!i?.path?te.style.display="inline-flex":te.style.display="none";let n=h?f.find(s=>s.id===h):null;n&&n.dirty!==e&&(n.dirty=e,B()),C()}function Dn(e){return e.path?e.path.toLowerCase():`opaque:${ft||e.name}`}function Ie(){if(!h||!i)return;let e=f.find(t=>t.id===h);e&&(e.file=i,e.dirty=R,e.lastPerf=E,i.kind!=="image"&&(e.content=c.value,e.savedSnapshot=L,e.viewMode=He,e.scrollTop=c.scrollTop,e.scrollLeft=c.scrollLeft,e.selStart=c.selectionStart||0,e.selEnd=c.selectionEnd||0))}function B(){if(!f.length){Mt.style.display="none",Ye.innerHTML="";return}Mt.style.display="flex",Ye.innerHTML="";for(let e of f){let t=document.createElement("button");t.className=`fs-tab${e.id===h?" active":""}`,t.title=e.file.path||e.file.name;let n=document.createElement("span");if(n.className="fs-tab-name",n.textContent=e.file.name,t.appendChild(n),e.dirty){let o=document.createElement("span");o.className="fs-tab-dot",o.title="\u672A\u4FDD\u5B58",t.appendChild(o)}let s=document.createElement("span");s.className="fs-tab-close",s.textContent="\xD7",s.title="\u5173\u95ED\u6807\u7B7E",s.onclick=o=>{o.stopPropagation(),ht(e.id)},t.appendChild(s),t.onclick=()=>bt(e.id),t.addEventListener("auxclick",o=>{o.button===1&&(o.preventDefault(),ht(e.id))}),Ye.appendChild(t)}}function bt(e){let t=f.find(r=>r.id===e);if(!t||e===h&&i&&Ee.style.display==="none")return;Ie();let n=performance.now();h=t.id,i=t.file;let s=Ke(i.name,i.kind);if(i.kind=s,P.value=i.path||"",X.style.display="none",Ee.style.display="none",k.classList.remove("open"),s==="image"){W.style.display="none",re.style.display="flex",Me.style.display="none",$e.style.display="none",me.src=i.dataUrl||"",A.disabled=!i.path,F.disabled=!i.path,ne.disabled=!0,G.disabled=!0,te.style.display="none",E=`\u5207 ${Math.max(0,Math.round(performance.now()-n))}ms`,R=!1,yt.classList.remove("show"),B(),ce(),C();return}re.style.display="none",W.style.display="flex",c.value=t.content,L=t.savedSnapshot,le=c.value.split(`
+`),q=-1,Le=-1,A.disabled=!i.path,F.disabled=!i.path,ne.disabled=!1;let o=["markdown","html","svg","csv"].includes(s);Me.style.display=o?"flex":"none",s==="csv"?(oe.textContent="\u8868\u683C",se.textContent="\u5206\u5C4F"):(oe.textContent="\u9884\u89C8",se.textContent="\u5206\u5C4F"),K(t.viewMode),xt(S(i.name)),c.scrollTop=t.scrollTop,c.scrollLeft=t.scrollLeft;try{c.setSelectionRange(t.selStart,t.selEnd)}catch{}de(!0),E=`\u5207 ${Math.max(0,Math.round(performance.now()-n))}ms`,T(t.dirty),B(),ce()}function ht(e){let t=f.findIndex(s=>s.id===e);if(t<0)return;e===h&&Ie();let n=f[t];if(!(n.dirty&&!window.confirm(`\u300C${n.file.name}\u300D\u6709\u672A\u4FDD\u5B58\u4FEE\u6539\uFF0C\u786E\u5B9A\u5173\u95ED\u6807\u7B7E\u5417\uFF1F`)))if(f.splice(t,1),h===e)if(h=null,f.length>0){let s=f[Math.min(t,f.length-1)];bt(s.id)}else B(),y.callServerTool({name:"app_list_recent",arguments:{}}).then(s=>{Be(s.structuredContent?.recent||[])}).catch(()=>Be([]));else B()}function ce(){if(!U)return;let e=(i?.path||"").toLowerCase();V.querySelectorAll(".fs-tree-item").forEach(t=>{let n=(t.dataset.path||"").toLowerCase();t.classList.toggle("active",!!(e&&n===e))})}function Un(){V.innerHTML="";let e=z?z.split(/[\\/]/).filter(Boolean).pop()||z:"\u76EE\u5F55";if(Et.textContent=e,Et.title=z,Ut.disabled=!Oe,!mt.length){let s=document.createElement("div");s.className="fs-tree-empty",s.textContent="\u6B64\u76EE\u5F55\u4E3A\u7A7A",V.appendChild(s);return}let t=(i?.path||"").toLowerCase(),n=document.createDocumentFragment();for(let s of mt){let o=document.createElement("button");o.className=`fs-tree-item${s.isDir?" is-dir":""}${!s.isDir&&t&&s.path.toLowerCase()===t?" active":""}`,o.dataset.path=s.path,o.title=s.path;let r=document.createElement("span");r.className="fs-tree-icon",r.textContent=s.isDir?"\u25B8":"\xB7";let l=document.createElement("span");l.className="fs-tree-item-name",l.textContent=s.name,o.appendChild(r),o.appendChild(l),o.onclick=()=>{s.isDir?Xe(s.path):Sn.has(s.ext)?v(`${s.name} \u8BF7\u7528\u8868\u683C/\u6587\u6863\u9884\u89C8\u5668\u6253\u5F00`,"warn",!0,[{label:"\u5916\u90E8\u6253\u5F00",onClick:()=>y.callServerTool({name:"app_open_external",arguments:{path:s.path}})}]):D(s.path)},n.appendChild(o)}V.appendChild(n)}async function Xe(e){V.innerHTML='<div class="fs-tree-empty">\u6B63\u5728\u8BFB\u53D6\u76EE\u5F55\u2026</div>';try{let n=(await y.callServerTool({name:"app_list_dir",arguments:e?{dir:e}:{}})).structuredContent;if(!n?.ok){V.innerHTML=`<div class="fs-tree-empty">${N(n?.error||"\u8BFB\u53D6\u5931\u8D25")}</div>`;return}z=n.dir||"",Oe=n.parent??null,mt=Array.isArray(n.entries)?n.entries:[],Un()}catch(t){V.innerHTML=`<div class="fs-tree-empty">${N(String(t?.message||t))}</div>`}}function Qt(e){if(U=typeof e=="boolean"?e:!U,cn.classList.toggle("open",U),Dt.classList.toggle("primary",U),U&&!z){let t=i?.path?i.path:void 0;Xe(t)}else U&&ce()}function xt(e){let t=Kt.filter(o=>o.available),n=Rn.has(e)&&t.length>0;if($e.style.display=n?"flex":"none",!n)return;Q.innerHTML="";for(let o of t){let r=document.createElement("option");r.value=o.id,r.textContent=o.label,Q.appendChild(r)}let s=t.find(o=>o.exts.includes(e));s&&(Q.value=s.id)}function Yt(e="\u6B63\u5728\u8BFB\u53D6\u6587\u4EF6\u2026"){Cn.textContent=e,X.style.display="flex",Ee.style.display="none",W.style.display="none",re.style.display="none",De.textContent=e}function Be(e=[]){if(Ie(),h=null,i=null,R=!1,E="",wt(),yt.classList.remove("show"),X.style.display="none",Ee.style.display="flex",B(),W.style.display="none",re.style.display="none",Me.style.display="none",$e.style.display="none",k.classList.remove("open"),te.style.display="none",G.disabled=!0,A.disabled=!0,ne.disabled=!0,F.disabled=!0,ie.classList.remove("open"),et.innerHTML="",!e.length){let t=document.createElement("p");t.textContent="\u6682\u65E0\u6700\u8FD1\u8BB0\u5F55\u3002\u5728\u4E0A\u65B9\u7C98\u8D34\u4EFB\u610F\u672C\u5730\u6587\u4EF6\u8DEF\u5F84\uFF08\u4E0D\u9650\u540E\u7F00\uFF09\uFF0C\u6216\u76F4\u63A5\u4ECE\u6587\u4EF6\u6811\u70B9\u51FB\u6253\u5F00\u3002",et.appendChild(t);return}for(let t of e){let n=document.createElement("button");n.className="fs-recent-item";let s=(t.kind||"text").toUpperCase();n.innerHTML=`
+      <span class="fs-badge k-${N(t.kind||"text")}">${N(s)}</span>
+      <div style="min-width:0;flex:1;">
+        <div class="fs-recent-name"></div>
+        <div class="fs-recent-path"></div>
+      </div>
+      <span style="font-size:11px;color:var(--fs-muted);flex-shrink:0;">${qe(t.size)}</span>
+    `,n.querySelector(".fs-recent-name").textContent=t.name,n.querySelector(".fs-recent-path").textContent=t.path,n.onclick=()=>D(t.path),et.appendChild(n)}C()}function Ve(e,t){Ie();let n=performance.now();i=e;let s=Ke(e.name,e.kind);i.kind=s,P.value=e.path||"",X.style.display="none",Ee.style.display="none",k.classList.remove("open");let o=Dn(i),r=f.find(u=>u.id===o);if(!r){if(f.length>=$n){let u=f.findIndex(p=>!p.dirty&&p.id!==h);u>=0?f.splice(u,1):f.shift()}r={id:o,file:i,content:i.content||"",savedSnapshot:i.content||"",dirty:!1,viewMode:"code",scrollTop:0,scrollLeft:0,selStart:0,selEnd:0,lastPerf:""},f.push(r)}if(h=o,s==="image"){W.style.display="none",re.style.display="flex",Me.style.display="none",$e.style.display="none",me.src=e.dataUrl||"",me.onload=()=>{Tn.textContent=`${e.name} \xB7 ${me.naturalWidth} \xD7 ${me.naturalHeight} \xB7 ${qe(e.size)}`},A.disabled=!e.path,F.disabled=!e.path,ne.disabled=!0,G.disabled=!0,te.style.display="none";let u=Math.max(0,Math.round(performance.now()-n));E=Tt(t,u),r.file=i,r.lastPerf=E,r.dirty=!1,T(!1),B(),ce();return}re.style.display="none",W.style.display="flex",c.value=e.content||"",c.scrollTop=0,c.scrollLeft=0,L=c.value,le=c.value.split(`
+`),q=-1,Le=-1,A.disabled=!e.path,F.disabled=!e.path,ne.disabled=!1;let l=["markdown","html","svg","csv"].includes(s);Me.style.display=l?"flex":"none",s==="csv"?(oe.textContent="\u8868\u683C",se.textContent="\u5206\u5C4F",K("preview")):s==="markdown"||s==="html"||s==="svg"?(oe.textContent="\u9884\u89C8",se.textContent="\u5206\u5C4F",K("split")):K("code"),xt(S(e.name)),de(!0);let d=Math.max(0,Math.round(performance.now()-n));E=Tt(t,d),r.file=i,r.content=c.value,r.savedSnapshot=L,r.dirty=!1,r.viewMode=He,r.lastPerf=E,T(!1),B(),ce(),C()}async function D(e,t=!1){let n=e.trim();if(!n)return;let s=n.toLowerCase(),o=f.find(l=>l.id===s);if(o&&!t){bt(o.id);return}Ie(),ee===null&&(ee=Math.max(0,Math.round(performance.now()-Nt))),Yt(`\u6B63\u5728\u8BFB\u53D6 ${n.split(/[\\/]/).pop()||n}\u2026`);let r=performance.now();try{let d=(await y.callServerTool({name:"app_read_file",arguments:{path:n}})).structuredContent;if(!d||!d.ok){X.style.display="none",v(d?.error||"\u6253\u5F00\u5931\u8D25","err"),C();return}let u=Math.max(0,Math.round(performance.now()-r));Ve(d,u),v(`\u5DF2\u6253\u5F00 ${d.name}`,"ok")}catch(l){X.style.display="none",v(`\u6253\u5F00\u5F02\u5E38\uFF1A${l?.message||l}`,"err"),C()}}async function We(e=!1){if(!(!i||i.kind==="image"||Ue)){if(!i.path){k.classList.add("open"),Y.value="",Y.placeholder=`\u8F93\u5165\u8981\u4FDD\u5B58\u7684\u7EDD\u5BF9\u8DEF\u5F84\uFF08\u5982 D:\\code\\${i.name}\uFF09`,Y.focus(),v("\u8BF7\u5148\u8F93\u5165\u672C\u5730\u8DEF\u5F84\u4EE5\u7ED1\u5B9A/\u53E6\u5B58\u4E3A","warn");return}Ue=!0,G.disabled=!0;try{let n=(await y.callServerTool({name:"app_save_file",arguments:{path:i.path,content:c.value,expectedMtimeMs:i.mtimeMs,force:e,eol:i.eol||"LF",hasBom:!!i.hasBom}})).structuredContent;if(!n||!n.ok){n?.conflict?v(n.error||"\u68C0\u6D4B\u5230\u5916\u90E8\u4FEE\u6539\u51B2\u7A81","warn",!0,[{label:"\u91CD\u65B0\u52A0\u8F7D",onClick:()=>i&&D(i.path)},{label:"\u5F3A\u5236\u8986\u76D6",onClick:()=>We(!0)}]):v(n?.error||"\u4FDD\u5B58\u5931\u8D25","err");return}i.mtimeMs=n.mtimeMs??i.mtimeMs,i.size=n.size??i.size,L=c.value,T(!1),v(`\u5DF2\u4FDD\u5B58\uFF08${new Date().toLocaleTimeString()}\uFF09`,"ok")}catch(t){v(`\u4FDD\u5B58\u5F02\u5E38\uFF1A${t?.message||t}`,"err")}finally{Ue=!1,G.disabled=!i||!R}}}async function zn(e){let t=new TextEncoder().encode(e.replace(/\r\n/g,`
+`)),n=await crypto.subtle.digest("SHA-256",t);return Array.from(new Uint8Array(n)).map(s=>s.toString(16).padStart(2,"0")).join("")}function jt(e,t){if(!i)return;let n=c.value!==t,s=h;i.path=e.path,i.name=e.name,i.size=e.sizeBytes??e.size??i.size,i.mtimeMs=e.mtimeMs,i.eol=e.eol||i.eol,i.hasBom=!!e.hasBom,i.encoding=e.encoding||i.encoding,P.value=e.path,k.classList.remove("open"),A.disabled=!1,F.disabled=!1,L=t;let o=e.path.toLowerCase();if(s&&s!==o){let r=f.findIndex(d=>d.id===o);r>=0&&f.splice(r,1);let l=f.find(d=>d.id===s);l&&(l.id=o,l.file=i),h=o}T(n),B(),ce(),C()}async function en(e){let t=String(e.resourceUri||"").trim();if(!t||t===ft&&i)return;ft=t;let n=++ue;if(/^file:\/\//i.test(t)||/^[a-zA-Z]:[\\/]/.test(t)){await D(t);return}let s=S(e.name);ee===null&&(ee=Math.max(0,Math.round(performance.now()-Nt))),Yt(`\u6B63\u5728\u8BFB\u53D6 ${e.name||"\u6587\u4EF6"}\u2026`);let o=performance.now();try{let l=(await y.readServerResource({uri:t}))?.contents?.[0];if(!l||!l.blob&&typeof l.text!="string")throw new Error("\u5BBF\u4E3B\u8FD4\u56DE\u7684\u6587\u4EF6\u5185\u5BB9\u4E3A\u7A7A");if(n!==ue)return;if(Gt.has(s)){let H=l.mimeType||Pn[s]||"image/png",Ze=l.blob||btoa(unescape(encodeURIComponent(l.text||""))),sn=`data:${H};base64,${Ze}`,on=Math.floor(Ze.length*3/4),rn=Math.max(0,Math.round(performance.now()-o));Ve({path:"",name:e.name,kind:"image",ext:s,content:null,size:on,mtimeMs:0,eol:"LF",hasBom:!1,encoding:"",dataUrl:sn},rn);return}let d="";if(typeof l.text=="string")d=l.text;else if(l.blob){let H=An(l.blob);try{d=new TextDecoder("utf-8",{fatal:!0}).decode(H)}catch{d=new TextDecoder("gbk").decode(H)}}if(n!==ue)return;let u=d.replace(/\r\n/g,`
+`),p=new Blob([d]).size,m=Math.max(0,Math.round(performance.now()-o));Ve({path:"",name:e.name||"untitled.txt",ext:s,content:u,size:p,mtimeMs:0,eol:d.includes(`\r
+`)?"CRLF":"LF",hasBom:d.charCodeAt(0)===65279,encoding:"UTF-8"},m),P.placeholder=`\u6B63\u5728\u5339\u914D\u672C\u5730\u8DEF\u5F84\uFF08${e.name}\uFF09\u2026`;let g=await zn(u);if(n!==ue||!i||i.path)return;let $=await y.callServerTool({name:"app_locate_and_match",arguments:{fileName:e.name,sha256:g,sizeBytes:p}});if(n!==ue||!i||i.path)return;let w=$.structuredContent,M=w?.exactMatches||[];M.length===1?(jt(M[0],u),v(`\u5DF2\u81EA\u52A8\u7ED1\u5B9A\u672C\u5730\u6587\u4EF6\uFF08${w?.cacheHit?"\u7F13\u5B58\u79D2\u4E2D":`${w?.elapsedMs??0}ms`}\uFF09\uFF0C\u53EF\u76F4\u63A5 Ctrl+S \u4FDD\u5B58`,"ok")):M.length>1?v(`\u53D1\u73B0 ${M.length} \u4E2A\u76F8\u540C\u5185\u5BB9\u6587\u4EF6\uFF0C\u8BF7\u9009\u62E9\u7ED1\u5B9A\uFF1A`,"warn",!0,M.slice(0,3).map(H=>({label:String(H.path).split(/[\\/]/).slice(-2).join("\\"),onClick:()=>{jt(H,u),v(`\u5DF2\u7ED1\u5B9A\uFF1A${H.path}`,"ok")}}))):v("\u672A\u81EA\u52A8\u5339\u914D\u5230\u672C\u5730\u8DEF\u5F84\uFF0C\u70B9\u300C\u7ED1\u5B9A/\u53E6\u5B58\u4E3A\u300D\u5373\u53EF\u5F00\u542F Ctrl+S \u4FDD\u5B58","warn",!0,[{label:"\u7ED1\u5B9A/\u53E6\u5B58\u4E3A",onClick:()=>{k.classList.add("open"),Y.focus()}}])}catch(r){X.style.display="none",v(`\u6253\u5F00\u5931\u8D25\uFF1A${r?.message||r}`,"err",!0),C()}}async function tn(){if(!i||i.kind==="image"||we)return;let e=`r_${Date.now()}`;we=e,lt.style.display="none",ct.style.display="inline-flex",Se.classList.add("open"),I.textContent=`\u6B63\u5728\u8FD0\u884C\uFF08${Q.options[Q.selectedIndex]?.text||"\u81EA\u52A8"}\uFF09\u2026`,b.textContent="",ve.innerHTML="";try{let n=(await y.callServerTool({name:"app_run_code",arguments:{runId:e,filePath:i.path||void 0,content:c.value,ext:S(i.name),runtimeId:Q.value||void 0,stdin:En.value||"",timeoutMs:15e3}})).structuredContent,s=n.timedOut?"\u8D85\u65F6\u5DF2\u7EC8\u6B62":n.stopped?"\u5DF2\u624B\u52A8\u505C\u6B62":n.ok?"\u5B8C\u6210 (exit 0)":`\u9000\u51FA\u7801 ${n.exitCode}${n.stage==="compile"?" [\u7F16\u8BD1\u5931\u8D25]":""}`,o=n.compileMs!==void 0?`\u7F16\u8BD1 ${n.compileMs}ms \xB7 \u603B\u8017\u65F6 ${n.elapsedMs}ms`:`${n.elapsedMs}ms`,r=Array.isArray(n.images)?n.images.length:0;I.textContent=`${n.runtime||""} \xB7 ${s} \xB7 ${o}${r?` \xB7 \u56FE ${r} \u5F20`:""}`;let l="";if(n.stdout&&(l+=n.stdout),n.stderr&&(l+=(l?`
+`:"")+`[stderr]
+${n.stderr}`),n.error&&!n.stderr&&(l+=`[error] ${n.error}`),n.truncated&&(l+=`
+...(\u8F93\u51FA\u8D85\u8FC7 200 KB \u5DF2\u622A\u65AD)`),b.textContent=l||(r?"":"(\u65E0\u8F93\u51FA)"),b.classList.toggle("has-err",!n.ok),ve.innerHTML="",r&&n.images)for(let d of n.images){let u=document.createElement("img");u.src=d.dataUrl,u.alt=d.name,u.title=`${d.name}\uFF08\u70B9\u51FB\u67E5\u770B\u539F\u56FE\uFF09`,u.onclick=()=>{let p=window.open("","_blank");p&&p.document.write(`<img src="${d.dataUrl}" style="max-width:100%;" />`)},ve.appendChild(u)}}catch(t){I.textContent="\u8FD0\u884C\u5F02\u5E38",b.textContent=String(t?.message||t),b.classList.add("has-err")}finally{we=null,lt.style.display="inline-flex",ct.style.display="none"}}async function On(){we&&await y.callServerTool({name:"app_stop_run",arguments:{runId:we}})}async function nn(){let e=fe.value.trim();if(!e||be)return;O[0]!==e&&(O.unshift(e),O.length>20&&O.pop()),_=-1;let t=`sh_${Date.now()}`;be=t,ut.style.display="none",pt.style.display="inline-flex",Se.classList.add("open"),ve.innerHTML="",I.textContent=`\u6267\u884C\u547D\u4EE4\uFF1A${e}`,b.textContent="";try{let s=(await y.callServerTool({name:"app_run_shell",arguments:{runId:t,command:e,cwd:i?.path||void 0,timeoutMs:15e3}})).structuredContent,o=s.timedOut?"\u8D85\u65F6\u5DF2\u7EC8\u6B62":s.stopped?"\u5DF2\u505C\u6B62":`exit ${s.exitCode}`;I.textContent=`PS ${s.cwd?`[${s.cwd}]`:""} \xB7 ${o} \xB7 ${s.elapsedMs}ms`;let r="";s.stdout&&(r+=s.stdout),s.stderr&&(r+=(r?`
+`:"")+`[stderr]
+${s.stderr}`),b.textContent=r||"(\u65E0\u8F93\u51FA)",b.classList.toggle("has-err",!s.ok)}catch(n){I.textContent="\u547D\u4EE4\u6267\u884C\u5F02\u5E38",b.textContent=String(n?.message||n),b.classList.add("has-err")}finally{be=null,ut.style.display="inline-flex",pt.style.display="none"}}async function qn(){be&&await y.callServerTool({name:"app_stop_run",arguments:{runId:be}})}function Re(e){let t=j.value;if(!t||!i){kt.textContent="";return}let n=c.value.toLowerCase(),s=t.toLowerCase(),o=n.split(s).length-1;if(kt.textContent=o?`${o} \u5904`:"\u65E0\u5339\u914D",!o)return;let r=-1;if(e===1)r=n.indexOf(s,Math.max(0,ge+1)),r===-1&&(r=n.indexOf(s,0));else{let l=ge>0?n.lastIndexOf(s,ge-1):-1;r=l!==-1?l:n.lastIndexOf(s)}r>=0&&(ge=r,c.focus(),c.setSelectionRange(r,r+t.length),C())}Dt.onclick=()=>Qt();Ut.onclick=()=>{Oe&&Xe(Oe)};dn.onclick=()=>Xe(z||void 0);ln.onclick=async()=>{let e=await y.callServerTool({name:"app_list_recent",arguments:{}});Be(e.structuredContent?.recent||[])};un.onclick=()=>D(P.value);P.addEventListener("keydown",e=>{e.key==="Enter"&&D(P.value)});te.onclick=()=>{k.classList.toggle("open"),k.classList.contains("open")&&Y.focus()};xn.onclick=()=>k.classList.remove("open");bn.onclick=async()=>{let e=Y.value.trim();if(!e||!i)return;let t=h;i.path=e,i.mtimeMs=0,P.value=e;let n=e.toLowerCase();if(t&&t!==n){let s=f.findIndex(r=>r.id===n);s>=0&&f.splice(s,1);let o=f.find(r=>r.id===t);o&&(o.id=n),h=n}k.classList.remove("open"),A.disabled=!1,F.disabled=!1,B(),await We(!0)};G.onclick=()=>We(!1);A.onclick=()=>{i?.path&&D(i.path,!0)};F.onclick=async()=>{i?.path&&await y.callServerTool({name:"app_open_external",arguments:{path:i.path,reveal:!0}})};pn.onclick=()=>{Z=(Z+1)%Ht.length,document.documentElement.style.setProperty("--fs-font-size",`${Ht[Z]}px`),document.documentElement.style.setProperty("--fs-line-height",`${vt[Z]}px`),de(!0)};mn.onclick=async()=>{let e=await y.callServerTool({name:"app_list_recent",arguments:{}});Be(e.structuredContent?.recent||[])};zt.onclick=()=>K("code");se.onclick=()=>K("split");oe.onclick=()=>K("preview");lt.onclick=()=>tn();ct.onclick=()=>On();ut.onclick=()=>nn();pt.onclick=()=>qn();fe.addEventListener("keydown",e=>{e.key==="Enter"?(e.preventDefault(),nn()):e.key==="ArrowUp"?(e.preventDefault(),_+1<O.length&&(_++,fe.value=O[_])):e.key==="ArrowDown"&&(e.preventDefault(),_>0?(_--,fe.value=O[_]):(_=-1,fe.value=""))});fn.onclick=()=>Se.classList.toggle("open");kn.onclick=()=>{b.textContent="",ve.innerHTML="",J=[],I.textContent="\u5DF2\u6E05\u7A7A"};Bn.onclick=()=>Se.classList.remove("open");ne.onclick=()=>{ie.classList.toggle("open"),ie.classList.contains("open")&&j.focus()};wn.onclick=()=>ie.classList.remove("open");hn.onclick=()=>Re(1);gn.onclick=()=>Re(-1);j.addEventListener("input",()=>{ge=-1,Re(1)});j.addEventListener("keydown",e=>{e.key==="Enter"&&(e.preventDefault(),Re(e.shiftKey?-1:1)),e.key==="Escape"&&ie.classList.remove("open")});yn.onclick=()=>{let e=j.value;if(!e||!i)return;let t=c.selectionStart,n=c.selectionEnd;c.value.slice(t,n).toLowerCase()===e.toLowerCase()&&(c.setRangeText(Ot.value,t,n,"end"),_e(),T(c.value!==L),Ge()),Re(1)};vn.onclick=()=>{let e=j.value;if(!e||!i)return;let t=e.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),n=c.value.replace(new RegExp(t,"gi"),Ot.value);n!==c.value&&(c.value=n,_e(),T(c.value!==L),Ge(),v("\u5DF2\u5B8C\u6210\u5168\u90E8\u66FF\u6362","ok"))};Mn.onclick=()=>{if(!i||Ke(i.name,i.kind)!=="csv")return;let e=S(i.name)===".tsv"?"	":",",t=Math.max(1,...x.map(n=>n.length));x.push(new Array(t).fill("")),c.value=Xt(x,e),_e(),T(c.value!==L),Zt()};c.addEventListener("input",()=>{_e(),T(c.value!==L),Ge()});c.addEventListener("scroll",()=>{it===null&&(it=window.requestAnimationFrame(()=>{it=null,de(!1)}))});c.addEventListener("click",C);c.addEventListener("keyup",C);c.addEventListener("keydown",e=>{if(e.key==="Tab"){e.preventDefault();let t=c.selectionStart,n=c.selectionEnd;c.setRangeText("  ",t,n,"end"),_e(),T(c.value!==L),Ge()}});var Lt=!1;Vt.addEventListener("mousedown",()=>{Lt=!0,document.body.style.userSelect="none"});window.addEventListener("mouseup",()=>{Lt=!1,document.body.style.userSelect=""});window.addEventListener("mousemove",e=>{if(!Lt)return;let t=W.getBoundingClientRect(),n=Math.max(20,Math.min(80,(e.clientX-t.left)/t.width*100));je.style.flex=`0 0 ${n}%`,Ne.style.flex=`1 1 ${100-n}%`});window.addEventListener("keydown",e=>{(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"?(e.preventDefault(),We(!1)):(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="b"?(e.preventDefault(),Qt()):(e.ctrlKey||e.metaKey||e.altKey)&&e.key.toLowerCase()==="w"&&h?(e.preventDefault(),ht(h)):(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"&&i&&i.kind!=="image"?(e.preventDefault(),ie.classList.add("open"),j.focus(),j.select()):(e.ctrlKey||e.metaKey)&&e.key==="Enter"&&$e.style.display!=="none"&&(e.preventDefault(),tn())});y.ontoolinput=async({arguments:e})=>{let t=e?.file;t?.resourceUri&&await en({name:String(t.name||"untitled.txt"),resourceUri:String(t.resourceUri)})};y.ontoolresult=async e=>{let t=e?.structuredContent;if(t){if(Array.isArray(t.runtimes)&&(Kt=t.runtimes,i&&i.kind!=="image"&&xt(S(i.name))),t.error&&v(t.error,"err"),t.mode==="file_viewer"&&t.file?.resourceUri){await en({name:t.file.name,resourceUri:t.file.resourceUri});return}t.mode==="file"&&t.file?t.file.deferred?await D(t.file.path):Ve(t.file):Be(t.recent||[])}};y.onhostcontextchanged=e=>{e.theme&&Je(e.theme),e.styles?.variables&&Qe(e.styles.variables)};async function Vn(){await y.connect();let e=y.getHostContext();e?.theme&&Je(e.theme),e?.styles?.variables&&Qe(e.styles.variables)}Vn().catch(e=>v(`\u8FDE\u63A5\u5BBF\u4E3B\u5931\u8D25\uFF1A${e?.message||e}`,"err",!0));})();
+</script>
+</body>
+</html>
