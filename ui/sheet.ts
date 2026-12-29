@@ -37,10 +37,17 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const pathInput = $<HTMLInputElement>('pathInput');
 const dirtyDot = $('dirtyDot');
-const openBtn = $<HTMLButtonElement>('openBtn');
 const saveBtn = $<HTMLButtonElement>('saveBtn');
 const reloadBtn = $<HTMLButtonElement>('reloadBtn');
 const addRowBtn = $<HTMLButtonElement>('addRowBtn');
+const moreBtn = $<HTMLButtonElement>('moreBtn');
+const moreMenu = $('moreMenu');
+const revealBtn = $<HTMLButtonElement>('revealBtn');
+const copyPathBtn = $<HTMLButtonElement>('copyPathBtn');
+const copyMdBtn = $<HTMLButtonElement>('copyMdBtn');
+const zoomOutBtn = $<HTMLButtonElement>('zoomOutBtn');
+const zoomResetBtn = $<HTMLButtonElement>('zoomResetBtn');
+const zoomInBtn = $<HTMLButtonElement>('zoomInBtn');
 const externalBtn = $<HTMLButtonElement>('externalBtn');
 const searchInput = $<HTMLInputElement>('searchInput');
 const sheetTabs = $('sheetTabs');
@@ -58,6 +65,7 @@ let saving = false;
 let toastTimer: number | null = null;
 let lastOpaqueUri = '';
 let sheetColCount = 1;
+let sheetZoom = 100;
 let sheetTbody: HTMLTableSectionElement | null = null;
 let renderedStart = -1;
 let renderedEnd = -1;
@@ -65,7 +73,7 @@ let renderedQuery = '';
 let scrollRaf: number | null = null;
 let searchTimer: number | null = null;
 let lastPerf = '';
-const ROW_H = 28;
+let rowH = 28;
 const OVERSCAN = 12;
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -137,8 +145,8 @@ function renderVisibleRows(force = false) {
   const query = searchInput.value.trim().toLowerCase();
   const scrollTop = tableWrap.scrollTop;
   const viewH = tableWrap.clientHeight || 560;
-  const visStart = Math.max(0, Math.floor(scrollTop / ROW_H));
-  const visEnd = Math.min(total, Math.ceil((scrollTop + viewH) / ROW_H));
+  const visStart = Math.max(0, Math.floor(scrollTop / rowH));
+  const visEnd = Math.min(total, Math.ceil((scrollTop + viewH) / rowH));
 
   if (
     !force &&
@@ -162,7 +170,7 @@ function renderVisibleRows(force = false) {
     sp.className = 'sh-spacer';
     const td = document.createElement('td');
     td.colSpan = sheetColCount + 1;
-    td.style.height = `${start * ROW_H}px`;
+    td.style.height = `${start * rowH}px`;
     sp.appendChild(td);
     frag.appendChild(sp);
   }
@@ -189,7 +197,7 @@ function renderVisibleRows(force = false) {
     sp.className = 'sh-spacer';
     const td = document.createElement('td');
     td.colSpan = sheetColCount + 1;
-    td.style.height = `${(total - end) * ROW_H}px`;
+    td.style.height = `${(total - end) * rowH}px`;
     sp.appendChild(td);
     frag.appendChild(sp);
   }
@@ -234,6 +242,9 @@ function applySheet(data: SheetData, readMs?: number) {
   pathInput.value = data.path || '';
   activeSheet = data.sheetNames[0] || '';
   reloadBtn.disabled = !data.path;
+  revealBtn.disabled = !data.path;
+  copyPathBtn.disabled = !data.path;
+  copyMdBtn.disabled = false;
   externalBtn.disabled = !data.path;
   addRowBtn.disabled = false;
   renderTabs();
@@ -337,13 +348,15 @@ async function openOpaqueSheet(file: { name: string; resourceUri: string }) {
     const readMs = Math.max(0, Math.round(performance.now() - t0));
     applySheet({ path: '', name: file.name, size: buf.byteLength, mtimeMs: 0, sheetNames, sheets, truncated }, readMs);
     // 尝试定位同名本地文件以便直接保存
-    const loc = await app.callServerTool({ name: 'app_locate_and_match', arguments: { fileName: file.name, sizeBytes: buf.byteLength } });
+    const loc = await app.callServerTool({ name: 'app_locate_and_match', arguments: { fileName: file.name, resourceUri: uri, sizeBytes: buf.byteLength } });
     const exact = (loc.structuredContent as { exactMatches?: Array<{ path: string; mtimeMs: number }> })?.exactMatches || [];
     if (exact.length === 1 && current && !current.path) {
       current.path = exact[0].path;
       current.mtimeMs = exact[0].mtimeMs;
       pathInput.value = exact[0].path;
       reloadBtn.disabled = false;
+      revealBtn.disabled = false;
+      copyPathBtn.disabled = false;
       externalBtn.disabled = false;
       updateStatus();
       showToast('已自动绑定本地表格，可直接编辑并 Ctrl+S 保存', 'ok');
@@ -355,11 +368,74 @@ async function openOpaqueSheet(file: { name: string; resourceUri: string }) {
   }
 }
 
-openBtn.onclick = () => openSheet(pathInput.value);
+function closeMoreMenu() {
+  moreMenu.classList.remove('open');
+}
+moreBtn.onclick = (e) => {
+  e.stopPropagation();
+  moreMenu.classList.toggle('open');
+};
+document.addEventListener('click', (e) => {
+  if (!moreMenu.classList.contains('open')) return;
+  const t = e.target as Node | null;
+  if (t && (moreMenu.contains(t) || moreBtn.contains(t))) return;
+  closeMoreMenu();
+});
+moreMenu.addEventListener('click', (e) => {
+  const item = (e.target as HTMLElement | null)?.closest('.sh-menu-item');
+  if (item) closeMoreMenu();
+});
+
+function applySheetZoom(nextZoom: number, notify = false) {
+  sheetZoom = Math.max(70, Math.min(200, Math.round(nextZoom / 10) * 10));
+  rowH = Math.max(20, Math.round((28 * sheetZoom) / 100));
+  document.documentElement.style.setProperty('--sh-row-h', `${rowH}px`);
+  document.documentElement.style.setProperty('--sh-font-size', `${((12.5 * sheetZoom) / 100).toFixed(1)}px`);
+  zoomResetBtn.textContent = `${sheetZoom}%`;
+  renderVisibleRows(true);
+  if (notify) showToast(`缩放 ${sheetZoom}%`, 'ok');
+}
+
 pathInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') openSheet(pathInput.value); });
 saveBtn.onclick = () => saveSheet(false);
 reloadBtn.onclick = () => { if (current?.path) openSheet(current.path); };
-externalBtn.onclick = () => { if (current?.path) app.callServerTool({ name: 'app_open_external', arguments: { path: current.path } }); };
+revealBtn.onclick = () => { if (current?.path) app.callServerTool({ name: 'app_open_external', arguments: { path: current.path, reveal: true } }); };
+externalBtn.onclick = () => { if (current?.path) app.callServerTool({ name: 'app_open_external', arguments: { path: current.path, reveal: false } }); };
+copyPathBtn.onclick = async () => {
+  if (!current?.path) return;
+  try {
+    await navigator.clipboard.writeText(current.path);
+    showToast(`已复制路径：${current.path}`, 'ok');
+  } catch {
+    showToast('剪贴板受限，无法复制路径', 'warn');
+  }
+};
+copyMdBtn.onclick = async () => {
+  if (!current || !activeSheet) return;
+  const rows = current.sheets[activeSheet] || [];
+  if (!rows.length) { showToast('当前工作表为空', 'warn'); return; }
+  const maxRows = Math.min(rows.length, 200);
+  const colCount = Math.max(1, ...rows.slice(0, maxRows).map((r) => r.length));
+  const esc = (v: string) => String(v ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  const header = rows[0] || [];
+  const lines = [
+    `| ${Array.from({ length: colCount }, (_, i) => esc(header[i] || `Col${i + 1}`)).join(' | ')} |`,
+    `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`,
+  ];
+  for (let r = 1; r < maxRows; r++) {
+    const row = rows[r] || [];
+    lines.push(`| ${Array.from({ length: colCount }, (_, i) => esc(row[i] || '')).join(' | ')} |`);
+  }
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'));
+    showToast(rows.length > maxRows ? `已复制前 ${maxRows} 行为 Markdown 表格` : `已复制 ${maxRows} 行为 Markdown 表格`, 'ok');
+  } catch {
+    showToast('剪贴板受限，无法复制 Markdown', 'warn');
+  }
+};
+zoomOutBtn.onclick = () => applySheetZoom(sheetZoom - 10);
+zoomResetBtn.onclick = () => applySheetZoom(100);
+zoomInBtn.onclick = () => applySheetZoom(sheetZoom + 10);
 addRowBtn.onclick = () => {
   if (!current || !activeSheet) return;
   const rows = current.sheets[activeSheet];
@@ -393,9 +469,24 @@ searchInput.addEventListener('input', () => {
   searchTimer = window.setTimeout(() => renderVisibleRows(true), 120);
 });
 window.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+  if (e.key === 'Escape' && moreMenu.classList.contains('open')) {
+    closeMoreMenu();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
     saveSheet(false);
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  } else if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
+    e.preventDefault();
+    applySheetZoom(sheetZoom + 10, true);
+  } else if ((e.ctrlKey || e.metaKey) && e.key === '-') {
+    e.preventDefault();
+    applySheetZoom(sheetZoom - 10, true);
+  } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+    e.preventDefault();
+    applySheetZoom(100, true);
   }
 });
 

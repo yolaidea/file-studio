@@ -87,13 +87,19 @@ const treeList = $('treeList');
 
 const pathInput = $<HTMLInputElement>('pathInput');
 const dirtyDot = $('dirtyDot');
-const openBtn = $<HTMLButtonElement>('openBtn');
 const bindBtn = $<HTMLButtonElement>('bindBtn');
 const saveBtn = $<HTMLButtonElement>('saveBtn');
 const reloadBtn = $<HTMLButtonElement>('reloadBtn');
 const findBtn = $<HTMLButtonElement>('findBtn');
+const copyPathBtn = $<HTMLButtonElement>('copyPathBtn');
+const copyContentBtn = $<HTMLButtonElement>('copyContentBtn');
+const openExtBtn = $<HTMLButtonElement>('openExtBtn');
 const revealBtn = $<HTMLButtonElement>('revealBtn');
-const fontBtn = $<HTMLButtonElement>('fontBtn');
+const moreBtn = $<HTMLButtonElement>('moreBtn');
+const moreMenu = $('moreMenu');
+const zoomOutBtn = $<HTMLButtonElement>('zoomOutBtn');
+const zoomResetBtn = $<HTMLButtonElement>('zoomResetBtn');
+const zoomInBtn = $<HTMLButtonElement>('zoomInBtn');
 const homeBtn = $<HTMLButtonElement>('homeBtn');
 
 const modeGroup = $('modeGroup');
@@ -196,9 +202,10 @@ let currentTreeParent: string | null = null;
 let currentTreeEntries: DirEntry[] = [];
 const NON_TEXT_OFFICE_EXTS = new Set(['.xlsx', '.xls', '.xlsm', '.ods', '.pdf', '.docx', '.doc', '.rtf', '.odt', '.pptx', '.ppt', '.odp']);
 
-const FONT_SIZES = [12, 13, 14, 15, 16];
-const LINE_HEIGHTS = [19, 20, 22, 23, 25];
-let fontIdx = 1;
+let zoomPct = 100;
+function getLineHeight(): number {
+  return Math.max(14, Math.round((20 * zoomPct) / 100));
+}
 let currentFile: FilePayload | null = null;
 let savedSnapshot = '';
 let dirty = false;
@@ -256,14 +263,14 @@ function highlightCode(raw: string, ext: string): string {
 }
 
 function syncOverlayTransform() {
-  const lh = LINE_HEIGHTS[fontIdx] || 20;
+  const lh = getLineHeight();
   const offsetY = Math.max(0, renderedStart) * lh - editor.scrollTop;
   gutterInner.style.transform = `translate3d(0, ${offsetY}px, 0)`;
   highlightInner.style.transform = `translate3d(${-editor.scrollLeft}px, ${offsetY}px, 0)`;
 }
 
 function renderViewport(force = false) {
-  const lh = LINE_HEIGHTS[fontIdx] || 20;
+  const lh = getLineHeight();
   const total = cachedLines.length;
   const scrollTop = editor.scrollTop;
   const viewH = editor.clientHeight || 600;
@@ -843,12 +850,14 @@ function setDirty(v: boolean) {
   dirty = v;
   dirtyDot.classList.toggle('show', dirty);
   const hasFile = Boolean(currentFile && currentFile.kind !== 'image');
+  const hasPath = Boolean(currentFile?.path);
   saveBtn.disabled = !hasFile || !dirty || saving;
-  if (hasFile && !currentFile?.path) {
-    bindBtn.style.display = 'inline-flex';
-  } else {
-    bindBtn.style.display = 'none';
-  }
+  bindBtn.disabled = !hasFile;
+  const bindLabel = bindBtn.querySelector('span');
+  if (bindLabel) bindLabel.textContent = hasPath ? '另存为' : '绑定路径 / 另存为';
+  copyPathBtn.disabled = !hasPath;
+  openExtBtn.disabled = !hasPath;
+  copyContentBtn.disabled = !hasFile;
   const activeTab = activeTabId ? tabs.find((t) => t.id === activeTabId) : null;
   if (activeTab && activeTab.dirty !== v) {
     activeTab.dirty = v;
@@ -1463,7 +1472,7 @@ async function openOpaqueFile(file: { name: string; resourceUri: string }) {
     if (token !== activeOpaqueToken || !currentFile || currentFile.path) return;
     const res = await app.callServerTool({
       name: 'app_locate_and_match',
-      arguments: { fileName: file.name, sha256, sizeBytes: size },
+      arguments: { fileName: file.name, resourceUri: uri, sha256, sizeBytes: size },
     });
     if (token !== activeOpaqueToken || !currentFile || currentFile.path) return;
     const loc = res.structuredContent as { exactMatches?: any[]; cacheHit?: boolean; elapsedMs?: number };
@@ -1664,11 +1673,34 @@ tabAddBtn.onclick = async () => {
   showHome((res.structuredContent as { recent?: RecentItem[] })?.recent || []);
 };
 
-openBtn.onclick = () => openFile(pathInput.value);
+function closeMoreMenu() {
+  moreMenu.classList.remove('open');
+}
+moreBtn.onclick = (e) => {
+  e.stopPropagation();
+  moreMenu.classList.toggle('open');
+};
+document.addEventListener('click', (e) => {
+  if (!moreMenu.classList.contains('open')) return;
+  const t = e.target as Node | null;
+  if (t && (moreMenu.contains(t) || moreBtn.contains(t))) return;
+  closeMoreMenu();
+});
+moreMenu.addEventListener('click', (e) => {
+  const item = (e.target as HTMLElement | null)?.closest('.fs-menu-item');
+  if (item) closeMoreMenu();
+});
+
 pathInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') openFile(pathInput.value); });
 bindBtn.onclick = () => {
+  if (currentFile?.path && !bindPathInput.value.trim()) {
+    bindPathInput.value = currentFile.path;
+  }
   bindBar.classList.toggle('open');
-  if (bindBar.classList.contains('open')) bindPathInput.focus();
+  if (bindBar.classList.contains('open')) {
+    bindPathInput.focus();
+    bindPathInput.select();
+  }
 };
 bindCancelBtn.onclick = () => bindBar.classList.remove('open');
 bindConfirmBtn.onclick = async () => {
@@ -1694,16 +1726,52 @@ bindConfirmBtn.onclick = async () => {
 };
 saveBtn.onclick = () => saveFile(false);
 reloadBtn.onclick = () => { if (currentFile?.path) openFile(currentFile.path, true); };
+copyPathBtn.onclick = async () => {
+  if (!currentFile?.path) return;
+  try {
+    await navigator.clipboard.writeText(currentFile.path);
+    showToast(`已复制路径：${currentFile.path}`, 'ok');
+  } catch {
+    showToast('剪贴板受限，无法复制路径', 'warn');
+  }
+};
+copyContentBtn.onclick = async () => {
+  if (!currentFile || currentFile.kind === 'image') return;
+  const txt = editor.value || '';
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast(`已复制全文（${txt.length} 字）`, 'ok');
+  } catch {
+    showToast('剪贴板受限，请手动全选复制', 'warn');
+  }
+};
+openExtBtn.onclick = async () => {
+  if (!currentFile?.path) return;
+  const res = await app.callServerTool({ name: 'app_open_external', arguments: { path: currentFile.path, reveal: false } });
+  const sc = res.structuredContent as { ok?: boolean; error?: string } | undefined;
+  if (sc?.ok) showToast('已调用系统默认应用打开', 'ok');
+  else showToast(sc?.error || '打开失败', 'err');
+};
 revealBtn.onclick = async () => {
   if (!currentFile?.path) return;
   await app.callServerTool({ name: 'app_open_external', arguments: { path: currentFile.path, reveal: true } });
 };
-fontBtn.onclick = () => {
-  fontIdx = (fontIdx + 1) % FONT_SIZES.length;
-  document.documentElement.style.setProperty('--fs-font-size', `${FONT_SIZES[fontIdx]}px`);
-  document.documentElement.style.setProperty('--fs-line-height', `${LINE_HEIGHTS[fontIdx]}px`);
+function applyZoom(nextPct: number, notify = false) {
+  zoomPct = Math.max(50, Math.min(200, Math.round(nextPct / 10) * 10));
+  const fs = Math.max(9, Math.round((13 * zoomPct) / 100));
+  const lh = getLineHeight();
+  document.documentElement.style.setProperty('--fs-font-size', `${fs}px`);
+  document.documentElement.style.setProperty('--fs-line-height', `${lh}px`);
+  (previewPane.style as any).zoom = String(zoomPct / 100);
+  previewImg.style.transform = zoomPct === 100 ? '' : `scale(${zoomPct / 100})`;
+  previewImg.style.transformOrigin = 'center top';
+  zoomResetBtn.textContent = `${zoomPct}%`;
   renderViewport(true);
-};
+  if (notify) showToast(`缩放 ${zoomPct}%`, 'ok');
+}
+zoomOutBtn.onclick = () => applyZoom(zoomPct - 10);
+zoomResetBtn.onclick = () => applyZoom(100);
+zoomInBtn.onclick = () => applyZoom(zoomPct + 10);
 homeBtn.onclick = async () => {
   const res = await app.callServerTool({ name: 'app_list_recent', arguments: {} });
   showHome((res.structuredContent as { recent?: RecentItem[] })?.recent || []);
@@ -1844,6 +1912,23 @@ window.addEventListener('keydown', (e) => {
     findBar.classList.add('open');
     findInput.focus();
     findInput.select();
+  } else if (e.key === 'Escape' && moreMenu.classList.contains('open')) {
+    closeMoreMenu();
+  } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's' && currentFile && currentFile.kind !== 'image') {
+    e.preventDefault();
+    if (currentFile.path) bindPathInput.value = currentFile.path;
+    bindBar.classList.add('open');
+    bindPathInput.focus();
+    bindPathInput.select();
+  } else if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
+    e.preventDefault();
+    applyZoom(zoomPct + 10, true);
+  } else if ((e.ctrlKey || e.metaKey) && e.key === '-') {
+    e.preventDefault();
+    applyZoom(zoomPct - 10, true);
+  } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+    e.preventDefault();
+    applyZoom(100, true);
   } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && runGroup.style.display !== 'none') {
     e.preventDefault();
     runCurrentCode();

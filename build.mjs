@@ -95,20 +95,49 @@ const editorHtml = (js) => `<!doctype html>
   }
   .fs-app { display: flex; flex-direction: column; width: 100%; height: 100%; }
   .fs-bar {
-    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-    padding: 6px 8px;
+    display: flex; align-items: center; gap: 5px; flex-wrap: nowrap;
+    padding: 5px 8px; position: relative;
     background: var(--fs-bg-sub);
     border-bottom: 1px solid var(--fs-border);
     flex-shrink: 0;
   }
   .fs-path-input {
-    flex: 1 1 180px; min-width: 120px;
+    flex: 1 1 120px; min-width: 80px;
     height: 27px; padding: 0 8px;
     border-radius: 6px; border: 1px solid var(--fs-border);
     background: var(--fs-bg); color: var(--fs-fg);
     font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     outline: none;
   }
+  .fs-menu-wrap { position: relative; flex-shrink: 0; }
+  .fs-menu {
+    display: none; position: absolute; top: 32px; right: 0; z-index: 60;
+    min-width: 210px; padding: 5px;
+    border-radius: 10px; border: 1px solid var(--fs-border);
+    background: var(--fs-bg); color: var(--fs-fg);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  }
+  .fs-menu.open { display: flex; flex-direction: column; gap: 2px; }
+  .fs-menu-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: 100%; height: 30px; padding: 0 10px; border: none; border-radius: 6px;
+    background: transparent; color: var(--fs-fg); font-size: 12.5px; cursor: pointer; text-align: left;
+  }
+  .fs-menu-item:hover:not(:disabled) { background: var(--fs-accent-bg); }
+  .fs-menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
+  .fs-menu-item .k { font-size: 11px; color: var(--fs-muted); }
+  .fs-menu-sep { height: 1px; background: var(--fs-border); margin: 4px 6px; }
+  .fs-menu-zoom {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 4px 10px; font-size: 12.5px;
+  }
+  .fs-zoom-ctrl { display: inline-flex; align-items: center; gap: 3px; }
+  .fs-zoom-btn {
+    height: 24px; min-width: 26px; padding: 0 6px; border-radius: 5px;
+    border: 1px solid var(--fs-border); background: var(--fs-bg-sub); color: var(--fs-fg);
+    font-size: 12px; cursor: pointer;
+  }
+  .fs-zoom-btn:hover { background: var(--fs-accent-bg); }
   .fs-path-input:focus { border-color: var(--fs-accent); }
   .fs-btn {
     height: 27px; padding: 0 9px; border-radius: 6px;
@@ -426,10 +455,8 @@ const editorHtml = (js) => `<!doctype html>
   <div class="fs-bar">
     <button class="fs-btn" id="treeBtn" title="目录树 (Ctrl+B)">目录</button>
     <span class="fs-dirty-dot" id="dirtyDot" title="未保存修改"></span>
-    <input class="fs-path-input" id="pathInput" placeholder="输入任意本地文件绝对路径回车打开…" spellcheck="false" />
-    <button class="fs-btn" id="openBtn">打开</button>
-    <button class="fs-btn warn" id="bindBtn" style="display:none;">绑定/另存为</button>
-    <button class="fs-btn primary" id="saveBtn" disabled title="Ctrl+S">保存</button>
+    <input class="fs-path-input" id="pathInput" placeholder="输入本地文件绝对路径回车打开…" spellcheck="false" />
+    <button class="fs-btn primary" id="saveBtn" disabled title="保存 (Ctrl+S)">保存</button>
     <div class="fs-group" id="modeGroup">
       <div class="fs-seg">
         <button id="modeCodeBtn">源码</button>
@@ -439,15 +466,33 @@ const editorHtml = (js) => `<!doctype html>
     </div>
     <div class="fs-group" id="runGroup">
       <select class="fs-select" id="runtimeSelect" title="选择本机运行环境"></select>
-      <button class="fs-btn run" id="runBtn" title="Ctrl+Enter">▶ 运行</button>
+      <button class="fs-btn run" id="runBtn" title="运行 (Ctrl+Enter)">▶ 运行</button>
       <button class="fs-btn stop" id="stopBtn" style="display:none;">■ 停止</button>
     </div>
-    <button class="fs-btn" id="consoleToggleBtn" title="打开输出与轻量命令框">终端/输出</button>
-    <button class="fs-btn" id="reloadBtn" disabled title="重新加载">↻</button>
     <button class="fs-btn" id="findBtn" disabled title="查找/替换 (Ctrl+F)">查找</button>
-    <button class="fs-btn" id="revealBtn" disabled title="在资源管理器中定位">定位</button>
-    <button class="fs-btn" id="fontBtn" title="切换字号">A</button>
-    <button class="fs-btn" id="homeBtn">首页</button>
+    <div class="fs-menu-wrap">
+      <button class="fs-btn" id="moreBtn" title="更多操作与缩放">⋯</button>
+      <div class="fs-menu" id="moreMenu">
+        <div class="fs-menu-zoom">
+          <span>缩放</span>
+          <div class="fs-zoom-ctrl">
+            <button class="fs-zoom-btn" id="zoomOutBtn" title="缩小 (Ctrl+-)">−</button>
+            <button class="fs-zoom-btn" id="zoomResetBtn" title="重置 100% (Ctrl+0)">100%</button>
+            <button class="fs-zoom-btn" id="zoomInBtn" title="放大 (Ctrl+=)">+</button>
+          </div>
+        </div>
+        <div class="fs-menu-sep"></div>
+        <button class="fs-menu-item" id="revealBtn" disabled><span>打开所在文件夹</span></button>
+        <button class="fs-menu-item" id="openExtBtn" disabled><span>在默认应用打开</span></button>
+        <button class="fs-menu-item" id="copyPathBtn" disabled><span>复制绝对路径</span></button>
+        <button class="fs-menu-item" id="copyContentBtn" disabled><span>复制全文 / Markdown</span></button>
+        <div class="fs-menu-sep"></div>
+        <button class="fs-menu-item" id="bindBtn" disabled><span>另存为</span><span class="k">Ctrl+Shift+S</span></button>
+        <button class="fs-menu-item" id="reloadBtn" disabled><span>重新加载</span></button>
+        <button class="fs-menu-item" id="consoleToggleBtn"><span>终端 / 输出面板</span></button>
+        <button class="fs-menu-item" id="homeBtn"><span>首页 / 最近文件</span></button>
+      </div>
+    </div>
   </div>
 
   <div class="fs-subbar" id="bindBar">
@@ -576,11 +621,30 @@ const sheetHtml = (js) => `<!doctype html>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--sh-bg); color: var(--sh-fg); font-family: system-ui, sans-serif; }
   .sh-app { display: flex; flex-direction: column; width: 100%; height: 100%; }
-  .sh-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: var(--sh-sub); border-bottom: 1px solid var(--sh-border); flex-wrap: wrap; }
+  .sh-bar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--sh-sub); border-bottom: 1px solid var(--sh-border); flex-wrap: nowrap; position: relative; }
   .sh-input { height: 27px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--sh-border); background: var(--sh-bg); color: var(--sh-fg); font-size: 12px; }
-  .sh-btn { height: 27px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--sh-border); background: var(--sh-bg); color: var(--sh-fg); font-size: 12px; cursor: pointer; }
+  .sh-btn { height: 27px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--sh-border); background: var(--sh-bg); color: var(--sh-fg); font-size: 12px; cursor: pointer; white-space: nowrap; }
   .sh-btn.primary { background: var(--sh-accent); color: #fff; border-color: var(--sh-accent); }
   .sh-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sh-menu-wrap { position: relative; flex-shrink: 0; }
+  .sh-menu {
+    display: none; position: absolute; top: 32px; right: 0; z-index: 60;
+    min-width: 205px; padding: 5px; border-radius: 10px;
+    border: 1px solid var(--sh-border); background: var(--sh-bg); color: var(--sh-fg);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  }
+  .sh-menu.open { display: flex; flex-direction: column; gap: 2px; }
+  .sh-menu-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; height: 30px; padding: 0 10px; border: none; border-radius: 6px;
+    background: transparent; color: var(--sh-fg); font-size: 12.5px; cursor: pointer; text-align: left;
+  }
+  .sh-menu-item:hover:not(:disabled) { background: rgba(37,99,235,0.1); }
+  .sh-menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
+  .sh-menu-sep { height: 1px; background: var(--sh-border); margin: 4px 6px; }
+  .sh-menu-zoom { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 10px; font-size: 12.5px; }
+  .sh-zoom-ctrl { display: inline-flex; align-items: center; gap: 3px; }
+  .sh-zoom-btn { height: 24px; min-width: 26px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--sh-border); background: var(--sh-sub); color: var(--sh-fg); font-size: 12px; cursor: pointer; }
   .sh-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--sh-warn); display: none; }
   .sh-dot.show { display: inline-block; }
   .sh-toast { display: none; padding: 5px 10px; font-size: 12px; border-bottom: 1px solid var(--sh-border); }
@@ -592,9 +656,9 @@ const sheetHtml = (js) => `<!doctype html>
   .sh-tab { border: 1px solid var(--sh-border); border-bottom: none; border-radius: 6px 6px 0 0; padding: 4px 12px; font-size: 12px; background: transparent; color: var(--sh-muted); cursor: pointer; }
   .sh-tab.active { background: var(--sh-bg); color: var(--sh-accent); font-weight: 600; }
   .sh-wrap { flex: 1; overflow: auto; }
-  .sh-table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
-  .sh-table tbody tr { height: 28px; }
-  .sh-table th, .sh-table td { border: 1px solid var(--sh-border); padding: 2px 8px; min-width: 72px; height: 28px; max-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+  .sh-table { border-collapse: collapse; font-size: var(--sh-font-size, 12.5px); min-width: 100%; }
+  .sh-table tbody tr { height: var(--sh-row-h, 28px); }
+  .sh-table th, .sh-table td { border: 1px solid var(--sh-border); padding: 2px 8px; min-width: 72px; height: var(--sh-row-h, 28px); max-height: var(--sh-row-h, 28px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
   .sh-table tr.sh-spacer td { border: none; padding: 0; height: auto; max-height: none; pointer-events: none; }
   .sh-table th { background: var(--sh-sub); color: var(--sh-muted); font-weight: 600; position: sticky; top: 0; z-index: 1; }
   .sh-table td:focus { outline: 2px solid var(--sh-accent); outline-offset: -2px; white-space: pre-wrap; overflow: visible; }
@@ -607,13 +671,30 @@ const sheetHtml = (js) => `<!doctype html>
 <div class="sh-app">
   <div class="sh-bar">
     <span class="sh-dot" id="dirtyDot"></span>
-    <input class="sh-input" id="pathInput" style="flex:1;min-width:160px;" placeholder="输入 .xlsx/.xls/.ods 绝对路径回车打开…" />
-    <button class="sh-btn" id="openBtn">打开</button>
-    <button class="sh-btn primary" id="saveBtn" disabled>保存</button>
+    <input class="sh-input" id="pathInput" style="flex:1;min-width:100px;" placeholder="输入 .xlsx/.xls/.ods 路径回车打开…" />
+    <button class="sh-btn primary" id="saveBtn" disabled title="保存 (Ctrl+S)">保存</button>
     <button class="sh-btn" id="addRowBtn" disabled>+ 行</button>
-    <input class="sh-input" id="searchInput" style="width:120px;" placeholder="搜索单元格…" />
-    <button class="sh-btn" id="reloadBtn" disabled>↻</button>
-    <button class="sh-btn" id="externalBtn" disabled>外部打开</button>
+    <input class="sh-input" id="searchInput" style="width:130px;" placeholder="搜索 (Ctrl+F)…" />
+    <div class="sh-menu-wrap">
+      <button class="sh-btn" id="moreBtn" title="更多操作与缩放">⋯</button>
+      <div class="sh-menu" id="moreMenu">
+        <div class="sh-menu-zoom">
+          <span>缩放</span>
+          <div class="sh-zoom-ctrl">
+            <button class="sh-zoom-btn" id="zoomOutBtn" title="缩小 (Ctrl+-)">−</button>
+            <button class="sh-zoom-btn" id="zoomResetBtn" title="重置 100% (Ctrl+0)">100%</button>
+            <button class="sh-zoom-btn" id="zoomInBtn" title="放大 (Ctrl+=)">+</button>
+          </div>
+        </div>
+        <div class="sh-menu-sep"></div>
+        <button class="sh-menu-item" id="copyMdBtn" disabled><span>复制为 Markdown 表格</span></button>
+        <button class="sh-menu-item" id="copyPathBtn" disabled><span>复制绝对路径</span></button>
+        <div class="sh-menu-sep"></div>
+        <button class="sh-menu-item" id="revealBtn" disabled><span>打开所在文件夹</span></button>
+        <button class="sh-menu-item" id="externalBtn" disabled><span>在默认应用打开</span></button>
+        <button class="sh-menu-item" id="reloadBtn" disabled><span>重新加载</span></button>
+      </div>
+    </div>
   </div>
   <div class="sh-toast" id="toast"><span id="toastText"></span></div>
   <div class="sh-tabs" id="sheetTabs"></div>

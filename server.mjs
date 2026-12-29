@@ -101,6 +101,7 @@ const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const RUN_TMP_DIR = path.join(DATA_DIR, 'run_tmp');
 const RECENT_PATH = path.join(DATA_DIR, 'recent.json');
 const PATH_CACHE_PATH = path.join(DATA_DIR, 'path-cache.json');
+const URI_CACHE_PATH = path.join(DATA_DIR, 'uri-path-cache.json');
 const SETTINGS_PATH = path.join(DATA_DIR, 'settings.json');
 const OFFICE_EDIT_LOG = path.join(DATA_DIR, 'office-edit.log');
 const MAX_OFFICE_EDIT_LOG_BYTES = 200 * 1024;
@@ -336,6 +337,43 @@ function rememberPathCache(absPath) {
   }
 }
 
+let uriCacheMem = null;
+function loadUriCache() {
+  if (uriCacheMem) return uriCacheMem;
+  try {
+    if (fs.existsSync(URI_CACHE_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(URI_CACHE_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        uriCacheMem = parsed;
+        return uriCacheMem;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  uriCacheMem = {};
+  return uriCacheMem;
+}
+
+function rememberUriCache(resourceUri, absPath) {
+  const uri = String(resourceUri || '').trim();
+  if (!uri || !absPath) return;
+  try {
+    const cache = loadUriCache();
+    delete cache[uri];
+    cache[uri] = { path: path.resolve(absPath), updatedAt: Date.now() };
+    const keys = Object.keys(cache);
+    if (keys.length > 500) {
+      for (const oldKey of keys.slice(0, keys.length - 500)) {
+        delete cache[oldKey];
+      }
+    }
+    atomicWriteJson(URI_CACHE_PATH, cache);
+  } catch {
+    // ignore
+  }
+}
+
 // ==========================================
 // 异步非阻塞路径定位 + SHA-256 精确匹配
 // ==========================================
@@ -392,11 +430,11 @@ async function computeFileHashInfo(absPath) {
   return info;
 }
 
-async function locateAndMatchAsync({ fileName, sha256 = null, sizeBytes = null, timeBudgetMs = 800, maxMatches = 16 }) {
+async function locateAndMatchAsync({ fileName, resourceUri = null, sha256 = null, sizeBytes = null, timeBudgetMs = 150, maxMatches = 16 }) {
   const t0 = Date.now();
   const cleanName = path.basename(String(fileName || '').trim());
   if (!cleanName) {
-    return { ok: true, fileName: '', exactMatches: [], nameMatches: [], cacheHit: false, elapsedMs: 0 };
+    return { ok: true, fileName: '', exactMatches: [], nameMatches: [], cacheHit: false, uriCacheHit: false, elapsedMs: 0 };
   }
   const targetLow = cleanName.toLowerCase();
   const exactMatches = [];
@@ -414,10 +452,14 @@ async function locateAndMatchAsync({ fileName, sha256 = null, sizeBytes = null, 
       if (sha256 && info.sha256 === sha256) {
         exactMatches.push(info);
         rememberPathCache(info.path);
+        if (resourceUri) rememberUriCache(resourceUri, info.path);
         return true;
       }
       if (!sha256 && typeof sizeBytes === 'number' && info.sizeBytes === sizeBytes) {
         exactMatches.push(info);
+        rememberPathCache(info.path);
+        if (resourceUri) rememberUriCache(resourceUri, info.path);
+        return true;
       }
     } catch {
       // ignore
@@ -425,19 +467,41 @@ async function locateAndMatchAsync({ fileName, sha256 = null, sizeBytes = null, 
     return false;
   };
 
-  // Priority 0: 持久化路径缓存命中（<10ms 秒回）
-  const pathCache = loadPathCache();
-  const cachedPaths = Array.isArray(pathCache[targetLow]) ? pathCache[targetLow] : [];
-  for (const cp of cachedPaths) {
-    if (fs.existsSync(cp)) {
-      const matched = await tryCandidate(cp);
-      if (matched && sha256) {
+  // Priority -1: resourceUri -> 绝对路径持久缓存直达（<10ms 秒回）
+  const cleanUri = String(resourceUri || '').trim();
+  if (cleanUri) {
+    const uriEntry = loadUriCache()[cleanUri];
+    const uriPath = typeof uriEntry === 'string' ? uriEntry : uriEntry?.path;
+    if (uriPath && fs.existsSync(uriPath)) {
+      const matched = await tryCandidate(uriPath);
+      if (matched || (!sha256 && typeof sizeBytes !== 'number' && nameMatches.length === 1)) {
         return {
           ok: true,
           fileName: cleanName,
           exactMatches,
           nameMatches,
           cacheHit: true,
+          uriCacheHit: true,
+          elapsedMs: Date.now() - t0,
+        };
+      }
+    }
+  }
+
+  // Priority 0: 持久化路径缓存命中（<10ms 秒回）
+  const pathCache = loadPathCache();
+  const cachedPaths = Array.isArray(pathCache[targetLow]) ? pathCache[targetLow] : [];
+  for (const cp of cachedPaths) {
+    if (fs.existsSync(cp)) {
+      const matched = await tryCandidate(cp);
+      if (matched && (sha256 || typeof sizeBytes === 'number')) {
+        return {
+          ok: true,
+          fileName: cleanName,
+          exactMatches,
+          nameMatches,
+          cacheHit: true,
+          uriCacheHit: false,
           elapsedMs: Date.now() - t0,
         };
       }
@@ -546,6 +610,8 @@ async function locateAndMatchAsync({ fileName, sha256 = null, sizeBytes = null, 
 // ==========================================
 // 常驻 Python Worker（避免每次 import fitz 冷启动）
 // ==========================================
+const WORKER_IDLE_MS = Math.max(0, Number(process.env.FILE_STUDIO_WORKER_IDLE_MS || 0) || 0);
+
 class PythonWorker {
   constructor() {
     this.proc = null;
@@ -555,13 +621,26 @@ class PythonWorker {
     this.nextId = 1;
     this.idleTimer = null;
     this.pid = null;
+    this.isReady = false;
+    this.bootMs = null;
+  }
+
+  getStatus() {
+    return {
+      ready: Boolean(this.isReady && this.proc),
+      pid: this.pid,
+      pending: this.pending.size,
+      idleMs: WORKER_IDLE_MS,
+      bootMs: this.bootMs,
+    };
   }
 
   _resetIdleTimer() {
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (WORKER_IDLE_MS <= 0) return;
     this.idleTimer = setTimeout(() => {
       if (this.pending.size === 0) this.stop();
-    }, 10 * 60 * 1000);
+    }, WORKER_IDLE_MS);
     this.idleTimer.unref?.();
   }
 
@@ -575,6 +654,7 @@ class PythonWorker {
 
   ensureStarted() {
     if (this.proc && this.readyPromise) return this.readyPromise;
+    const tBoot0 = Date.now();
     this.readyPromise = new Promise((resolve, reject) => {
       let settled = false;
       const proc = spawn(PYTHON_CMD, [ENGINE_PY, '--daemon'], {
@@ -616,6 +696,8 @@ class PythonWorker {
         }
         if (msg.ready) {
           this.pid = msg.pid || proc.pid;
+          this.isReady = true;
+          this.bootMs = Date.now() - tBoot0;
           if (!settled) {
             settled = true;
             clearTimeout(bootTimer);
@@ -667,6 +749,7 @@ class PythonWorker {
     this.proc = null;
     this.readyPromise = null;
     this.pid = null;
+    this.isReady = false;
   }
 
   stop() {
@@ -704,6 +787,120 @@ class PythonWorker {
 
 const pyWorker = new PythonWorker();
 process.on('exit', () => pyWorker.stop());
+
+// ==========================================
+// 常驻文档池（file_id 复用）与渲染页内存 LRU 缓存
+// ==========================================
+const DOC_POOL_MAX = 64;
+const PAGE_CACHE_MAX_BYTES = 128 * 1024 * 1024;
+const docPoolByPath = new Map(); // lowPath -> { fileId, docId, path, sizeBytes, mtimeMs, meta, updatedAt }
+const docPoolById = new Map();   // fileId -> entry
+const pageRenderCache = new Map(); // `${docId}:${page}:${quality}` -> { res, bytes }
+let pageRenderCacheBytes = 0;
+
+function getPoolEntryByPath(resolvedPath) {
+  const key = path.resolve(resolvedPath).toLowerCase();
+  const entry = docPoolByPath.get(key);
+  if (!entry) return null;
+  try {
+    const st = fs.statSync(entry.path);
+    if (!st.isFile()) return null;
+    const mtimeMs = Math.round(st.mtimeMs);
+    if (st.size === entry.sizeBytes && mtimeMs === entry.mtimeMs && (!entry.meta?.pdfPath || fs.existsSync(entry.meta.pdfPath))) {
+      // LRU refresh
+      docPoolByPath.delete(key);
+      entry.updatedAt = Date.now();
+      docPoolByPath.set(key, entry);
+      return entry;
+    }
+  } catch {
+    // ignore
+  }
+  invalidatePoolByPath(entry.path);
+  return null;
+}
+
+function putPoolEntry(resolvedPath, meta) {
+  const abs = path.resolve(resolvedPath);
+  const key = abs.toLowerCase();
+  let sizeBytes = meta.sizeBytes || 0;
+  let mtimeMs = meta.mtimeMs || 0;
+  try {
+    const st = fs.statSync(abs);
+    sizeBytes = st.size;
+    mtimeMs = Math.round(st.mtimeMs);
+  } catch {
+    // ignore
+  }
+  const existing = docPoolByPath.get(key);
+  const fileId = existing?.fileId || crypto.randomUUID();
+  const entry = { fileId, docId: meta.docId, path: abs, sizeBytes, mtimeMs, meta, updatedAt: Date.now() };
+  if (existing) docPoolByPath.delete(key);
+  docPoolByPath.set(key, entry);
+  docPoolById.set(fileId, entry);
+  while (docPoolByPath.size > DOC_POOL_MAX) {
+    const oldestKey = docPoolByPath.keys().next().value;
+    const oldest = docPoolByPath.get(oldestKey);
+    docPoolByPath.delete(oldestKey);
+    if (oldest) {
+      docPoolById.delete(oldest.fileId);
+      invalidatePageRenderByDocId(oldest.docId);
+    }
+  }
+  return entry;
+}
+
+function invalidatePageRenderByDocId(docId) {
+  if (!docId) return;
+  const prefix = `${docId}:`;
+  for (const [k, v] of pageRenderCache.entries()) {
+    if (k.startsWith(prefix)) {
+      pageRenderCacheBytes -= v.bytes || 0;
+      pageRenderCache.delete(k);
+    }
+  }
+  if (pageRenderCacheBytes < 0) pageRenderCacheBytes = 0;
+}
+
+function invalidatePoolByPath(resolvedPath) {
+  if (!resolvedPath) return;
+  const key = path.resolve(resolvedPath).toLowerCase();
+  const entry = docPoolByPath.get(key);
+  if (entry) {
+    docPoolByPath.delete(key);
+    docPoolById.delete(entry.fileId);
+    invalidatePageRenderByDocId(entry.docId);
+  }
+}
+
+function getPageRenderCached(docId, page, quality) {
+  const k = `${docId}:${page}:${quality}`;
+  const hit = pageRenderCache.get(k);
+  if (!hit) return null;
+  pageRenderCache.delete(k);
+  pageRenderCache.set(k, hit);
+  return hit.res;
+}
+
+function putPageRenderCached(docId, page, quality, res) {
+  if (!res?.ok || !res.dataUrl) return;
+  const k = `${docId}:${page}:${quality}`;
+  const bytes = Buffer.byteLength(res.dataUrl, 'utf8');
+  if (bytes > PAGE_CACHE_MAX_BYTES / 2) return;
+  const prev = pageRenderCache.get(k);
+  if (prev) {
+    pageRenderCacheBytes -= prev.bytes || 0;
+    pageRenderCache.delete(k);
+  }
+  while (pageRenderCacheBytes + bytes > PAGE_CACHE_MAX_BYTES && pageRenderCache.size > 0) {
+    const oldestKey = pageRenderCache.keys().next().value;
+    const oldest = pageRenderCache.get(oldestKey);
+    pageRenderCache.delete(oldestKey);
+    pageRenderCacheBytes -= oldest?.bytes || 0;
+  }
+  pageRenderCache.set(k, { res, bytes });
+  pageRenderCacheBytes += bytes;
+}
 
 // ==========================================
 // 文本 / 图片读写
@@ -1347,9 +1544,23 @@ function compactDocMeta(meta) {
 async function prepareDocument(rawPath, { force = false, displayName = null } = {}) {
   const resolved = resolveUserPath(rawPath);
   if (!resolved) return { ok: false, error: '请提供本地文件路径' };
+  if (!force) {
+    const pooled = getPoolEntryByPath(resolved);
+    if (pooled?.meta) {
+      const hit = { ...pooled.meta, fileId: pooled.fileId, poolHit: true, cached: true };
+      if (displayName) hit.fileName = displayName;
+      docRegistry.set(hit.docId, hit);
+      return hit;
+    }
+  } else {
+    invalidatePoolByPath(resolved);
+  }
   const res = await pyWorker.run(['prepare', resolved, CACHE_ROOT, force ? '1' : '0'], 150000);
   if (res && res.ok) {
     if (displayName) res.fileName = displayName;
+    const entry = putPoolEntry(resolved, res);
+    res.fileId = entry.fileId;
+    res.poolHit = false;
     docRegistry.set(res.docId, res);
     recordRecent({
       filePath: res.filePath,
@@ -1821,17 +2032,74 @@ server.registerTool(
   'app_locate_and_match',
   {
     title: 'App Locate & Match',
-    description: 'Async non-blocking local file locator with persistent cache and SHA-256 verification',
+    description: 'Async non-blocking local file locator with persistent URI/path cache and SHA-256 verification',
     inputSchema: {
       fileName: z.string(),
+      resourceUri: z.string().optional(),
       sha256: z.string().optional(),
       sizeBytes: z.number().optional(),
+      timeBudgetMs: z.number().int().min(20).max(2000).optional(),
     },
     _meta: APP_ONLY,
   },
-  async ({ fileName, sha256, sizeBytes }) => {
-    const res = await locateAndMatchAsync({ fileName, sha256, sizeBytes });
-    return { content: [{ type: 'text', text: JSON.stringify({ exact: res.exactMatches.length, name: res.nameMatches.length, cacheHit: res.cacheHit, elapsedMs: res.elapsedMs }) }], structuredContent: res };
+  async ({ fileName, resourceUri, sha256, sizeBytes, timeBudgetMs }) => {
+    const res = await locateAndMatchAsync({
+      fileName,
+      resourceUri: resourceUri || null,
+      sha256,
+      sizeBytes,
+      ...(typeof timeBudgetMs === 'number' ? { timeBudgetMs } : {}),
+    });
+    return { content: [{ type: 'text', text: JSON.stringify({ exact: res.exactMatches.length, name: res.nameMatches.length, cacheHit: res.cacheHit, uriCacheHit: Boolean(res.uriCacheHit), elapsedMs: res.elapsedMs }) }], structuredContent: res };
+  },
+);
+
+server.registerTool(
+  'app_worker_status',
+  {
+    title: 'App Worker Status',
+    description: 'Inspect persistent PythonWorker and in-memory document pool status',
+    inputSchema: {},
+    _meta: APP_ONLY,
+  },
+  async () => {
+    const status = {
+      ok: true,
+      worker: pyWorker.getStatus(),
+      poolCount: docPoolByPath.size,
+      pageCacheEntries: pageRenderCache.size,
+      pageCacheBytes: pageRenderCacheBytes,
+    };
+    return { content: [{ type: 'text', text: JSON.stringify(status) }], structuredContent: status };
+  },
+);
+
+server.registerTool(
+  'app_get_pool_status',
+  {
+    title: 'App Get Pool Status',
+    description: 'Look up an existing file_id / docId in the in-memory document pool by path',
+    inputSchema: { path: z.string().optional() },
+    _meta: APP_ONLY,
+  },
+  async ({ path: filePath }) => {
+    if (filePath) {
+      const resolved = resolveUserPath(filePath);
+      const entry = resolved ? getPoolEntryByPath(resolved) : null;
+      const out = entry
+        ? { ok: true, found: true, fileId: entry.fileId, docId: entry.docId, path: entry.path, sizeBytes: entry.sizeBytes, mtimeMs: entry.mtimeMs }
+        : { ok: true, found: false };
+      return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+    }
+    const items = Array.from(docPoolByPath.values()).map((e) => ({
+      fileId: e.fileId,
+      docId: e.docId,
+      path: e.path,
+      sizeBytes: e.sizeBytes,
+      mtimeMs: e.mtimeMs,
+      updatedAt: e.updatedAt,
+    }));
+    return { content: [{ type: 'text', text: JSON.stringify({ ok: true, count: items.length }) }], structuredContent: { ok: true, count: items.length, items } };
   },
 );
 
@@ -2083,17 +2351,24 @@ server.registerTool(
   'app_render_page',
   {
     title: 'App Render Page',
-    description: 'Render a page via persistent PythonWorker',
+    description: 'Render a page via in-memory LRU cache or persistent PythonWorker',
     inputSchema: { docId: z.string(), page: z.number().int().min(1), quality: z.enum(['thumb', 'normal', 'hd']).optional() },
     _meta: APP_ONLY,
   },
   async ({ docId, page, quality }) => {
+    const q = quality || 'normal';
+    const memHit = getPageRenderCached(docId, page, q);
+    if (memHit) {
+      const out = { ...memHit, cached: true, memCached: true };
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, page: out.page, cached: true, memCached: true }) }], structuredContent: out };
+    }
     const meta = loadCachedDocMeta(docId);
     if (!meta) return { isError: true, content: [{ type: 'text', text: '文档会话已过期' }] };
     const cacheDir = path.join(CACHE_ROOT, docId);
-    const res = await pyWorker.run(['render', meta.pdfPath, String(page), quality || 'normal', cacheDir], 60000);
+    const res = await pyWorker.run(['render', meta.pdfPath, String(page), q, cacheDir], 60000);
     if (!res?.ok) return { isError: true, content: [{ type: 'text', text: res?.error || '渲染失败' }] };
-    return { content: [{ type: 'text', text: JSON.stringify({ ok: true, page: res.page, cached: res.cached }) }], structuredContent: res };
+    putPageRenderCached(docId, page, q, res);
+    return { content: [{ type: 'text', text: JSON.stringify({ ok: true, page: res.page, cached: res.cached, memCached: false }) }], structuredContent: res };
   },
 );
 
@@ -2169,9 +2444,20 @@ server.registerTool(
       appendOfficeEditLog('apply_fail', { path: filePath, error: '路径为空', elapsedMs: Date.now() - t0 });
       return { isError: true, content: [{ type: 'text', text: '路径为空' }], structuredContent: { ok: false, error: '路径为空' } };
     }
+    // 借鉴 WorkBuddy 写前备份理念：二进制文档写盘前留一份轻量 .bak 到插件数据目录
+    try {
+      if (fs.existsSync(resolved)) {
+        const bakDir = path.join(DATA_DIR, 'backups');
+        fs.mkdirSync(bakDir, { recursive: true });
+        fs.copyFileSync(resolved, path.join(bakDir, `${path.basename(resolved)}.bak`));
+      }
+    } catch {
+      // 备份失败不阻塞正常保存
+    }
     const res = await pyWorker.run(['apply_edits', resolved, JSON.stringify(edits)], 60000);
     if (res?.ok) {
       const ext = path.extname(resolved).toLowerCase();
+      invalidatePoolByPath(resolved);
       rememberPathCache(resolved);
       recordRecent({ filePath: resolved, name: path.basename(resolved), ext, kind: detectKindByExt(ext), size: res.sizeBytes || 0 });
     }
@@ -2294,13 +2580,15 @@ server.registerTool(
     description: 'Compat wrapper using async locator',
     inputSchema: {
       fileName: z.string(),
+      resourceUri: z.string().optional(),
       sizeBytes: z.number().optional(),
     },
     _meta: APP_ONLY,
   },
-  async ({ fileName, sizeBytes }) => {
+  async ({ fileName, resourceUri, sizeBytes }) => {
     const res = await locateAndMatchAsync({
       fileName,
+      resourceUri: resourceUri || null,
       sizeBytes: typeof sizeBytes === 'number' ? sizeBytes : null,
     });
     appendOfficeEditLog('find_local', {
@@ -2309,6 +2597,7 @@ server.registerTool(
       matchesCount: res.nameMatches.length,
       exactCount: res.exactMatches.length,
       cacheHit: Boolean(res.cacheHit),
+      uriCacheHit: Boolean(res.uriCacheHit),
       elapsedMs: res.elapsedMs,
     });
     return {
@@ -2319,6 +2608,7 @@ server.registerTool(
         matches: res.nameMatches,
         exactMatches: res.exactMatches,
         cacheHit: Boolean(res.cacheHit),
+        uriCacheHit: Boolean(res.uriCacheHit),
         elapsedMs: res.elapsedMs,
         searchRoots: loadSettings().searchRoots,
       },
@@ -2328,3 +2618,8 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
+
+// MCP 连接建立后后台异步预热 Python Worker（不阻塞首屏握手）
+if (process.env.FILE_STUDIO_NO_PREWARM !== '1') {
+  pyWorker.ensureStarted().catch(() => {});
+}

@@ -757,7 +757,7 @@ async function openOpaqueFile(file: { name: string; resourceUri: string }, force
       }
       const findRes = await app.callServerTool({
         name: 'app_find_local_file',
-        arguments: { fileName: file.name },
+        arguments: { fileName: file.name, resourceUri: file.resourceUri },
       });
       const fsc = extractPayload(findRes);
       const matches: LocalMatch[] = Array.isArray(fsc?.matches) ? fsc.matches : [];
@@ -1062,7 +1062,8 @@ function renderInstantShell() {
           <button class="tb-btn" id="ins-refresh" title="重新读取文件">${ICONS.refresh}</button>
           ${
             src.filePath
-              ? `<button class="tb-btn" id="ins-open-ext" title="用系统默认软件打开">${ICONS.external}</button>
+              ? `<button class="tb-btn" id="ins-copy-path" title="复制本地绝对路径">路径</button>
+                 <button class="tb-btn" id="ins-open-ext" title="用系统默认软件打开">${ICONS.external}</button>
                  <button class="tb-btn" id="ins-reveal" title="在资源管理器中定位">${ICONS.folder}</button>`
               : ''
           }
@@ -1564,7 +1565,7 @@ async function ensureActiveLocalPath(): Promise<string | null> {
   try {
     const findRes = await app.callServerTool({
       name: 'app_find_local_file',
-      arguments: { fileName: info.fileName, sizeBytes: info.sizeBytes },
+      arguments: { fileName: info.fileName, resourceUri: activeOpaqueFile?.resourceUri, sizeBytes: info.sizeBytes },
     });
     const fsc = extractPayload(findRes);
     matches = Array.isArray(fsc?.matches) ? fsc.matches : [];
@@ -1901,6 +1902,16 @@ function bindInstantEvents() {
     }
   });
 
+  document.getElementById('ins-copy-path')?.addEventListener('click', async () => {
+    if (!src.filePath) return;
+    try {
+      await navigator.clipboard.writeText(src.filePath);
+      showToast('已复制本地路径');
+    } catch {
+      showToast('剪贴板受限，无法复制路径', true);
+    }
+  });
+
   document.getElementById('ins-open-ext')?.addEventListener('click', async () => {
     if (!src.filePath) return;
     const res = await app.callServerTool({
@@ -2206,6 +2217,7 @@ function renderViewerShell() {
           <button class="tb-btn ${searchBarVisible ? 'active' : ''}" id="btn-toggle-search" title="全文搜索 (Ctrl+F)">${ICONS.search}</button>
           <button class="tb-btn" id="btn-copy-text" title="复制当前页文字">${ICONS.copy}</button>
           <button class="tb-btn" id="btn-refresh" title="重新转换并刷新文件">${ICONS.refresh}</button>
+          <button class="tb-btn" id="btn-copy-path" title="复制本地绝对路径">路径</button>
           <button class="tb-btn" id="btn-open-ext" title="用系统默认软件打开原文件">${ICONS.external}</button>
           <button class="tb-btn" id="btn-reveal" title="在资源管理器中定位">${ICONS.folder}</button>
         </div>
@@ -2708,6 +2720,16 @@ function bindViewerEvents() {
     }
   });
 
+  document.getElementById('btn-copy-path')?.addEventListener('click', async () => {
+    if (!doc.filePath) return;
+    try {
+      await navigator.clipboard.writeText(doc.filePath);
+      showToast('已复制本地路径');
+    } catch {
+      showToast('剪贴板受限，无法复制路径', true);
+    }
+  });
+
   document.getElementById('btn-open-ext')?.addEventListener('click', async () => {
     const res = await app.callServerTool({
       name: 'app_open_external',
@@ -2906,10 +2928,7 @@ app.ontoolinput = (params) => {
       name: String(args.file.name || 'document'),
       resourceUri: String(args.file.resourceUri),
     };
-    if (screenMode === 'loading') {
-      screenMode = 'converting';
-      root.innerHTML = `<div class="center-loading"><div class="spinner"></div><div>⚡ 正在极速打开文档...</div><div class="sub-path">${escapeHtml(pendingOpaqueFile.name)}</div></div>`;
-    }
+    void openOpaqueFile(pendingOpaqueFile, false);
     return;
   }
   if (args?.path && screenMode === 'loading') {
@@ -2930,6 +2949,7 @@ app.ontoolresult = async (result) => {
   if (sc.mode === 'file_viewer') {
     const f = sc.file || pendingOpaqueFile;
     if (f?.resourceUri) {
+      if (activeOpaqueFile?.resourceUri === f.resourceUri) return;
       await openOpaqueFile(f, false);
     } else if (!isBusyOpening && !activeOpaqueFile) {
       renderHome();

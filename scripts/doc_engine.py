@@ -18,7 +18,15 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-import fitz  # PyMuPDF
+_fitz_mod = None
+
+
+def get_fitz():
+    global _fitz_mod
+    if _fitz_mod is None:
+        import fitz as _fitz  # PyMuPDF (lazy import for instant daemon startup)
+        _fitz_mod = _fitz
+    return _fitz_mod
 
 WORD_EXTS = {".docx", ".doc", ".rtf", ".odt"}
 PPT_EXTS = {".pptx", ".ppt", ".odp"}
@@ -332,7 +340,7 @@ def cmd_prepare(file_path_str: str, cache_root_str: str, force: bool = False) ->
             engine = convert_to_pdf(src, pdf_path, file_type)
 
     # Inspect PDF with PyMuPDF
-    doc = fitz.open(str(pdf_path))
+    doc = get_fitz().open(str(pdf_path))
     try:
         page_count = len(doc)
         page_sizes = []
@@ -382,7 +390,7 @@ def cmd_prepare(file_path_str: str, cache_root_str: str, force: bool = False) ->
     return result
 
 
-def encode_pixmap_adaptive(pix: fitz.Pixmap, quality: str) -> tuple[str, bytes]:
+def encode_pixmap_adaptive(pix, quality: str) -> tuple[str, bytes]:
     """Encode pixmap to WebP/JPEG/PNG keeping payload fast and safely under 700 KB."""
     from PIL import Image
 
@@ -423,7 +431,7 @@ def cmd_render(pdf_path_str: str, page_num: int, quality: str, cache_dir_str: st
 
     if cache_img.exists() and cache_img.stat().st_size > 0:
         data = cache_img.read_bytes()
-        doc = fitz.open(str(pdf_path))
+        doc = get_fitz().open(str(pdf_path))
         try:
             idx = max(0, min(len(doc) - 1, page_num - 1))
             rect = doc[idx].rect
@@ -443,7 +451,7 @@ def cmd_render(pdf_path_str: str, page_num: int, quality: str, cache_dir_str: st
             "cached": True,
         }
 
-    doc = fitz.open(str(pdf_path))
+    doc = get_fitz().open(str(pdf_path))
     try:
         if page_num < 1 or page_num > len(doc):
             return {"ok": False, "error": f"页码越界: {page_num} / {len(doc)}"}
@@ -458,7 +466,7 @@ def cmd_render(pdf_path_str: str, page_num: int, quality: str, cache_dir_str: st
         else:
             scale = min(1.85, 1480.0 / long_edge)
 
-        mat = fitz.Matrix(scale, scale)
+        mat = get_fitz().Matrix(scale, scale)
         pix = page.get_pixmap(matrix=mat, alpha=False)
         mime, raw = encode_pixmap_adaptive(pix, quality)
         cache_img.write_bytes(raw)
@@ -488,7 +496,7 @@ def cmd_search(pdf_path_str: str, query: str) -> dict:
     if not q:
         return {"ok": True, "query": "", "totalMatches": 0, "pages": []}
 
-    doc = fitz.open(str(pdf_path))
+    doc = get_fitz().open(str(pdf_path))
     matches = []
     total = 0
     try:
@@ -541,7 +549,7 @@ def cmd_text(pdf_path_str: str, page_num: int) -> dict:
     pdf_path = Path(pdf_path_str)
     if not pdf_path.exists():
         return {"ok": False, "error": "PDF not found"}
-    doc = fitz.open(str(pdf_path))
+    doc = get_fitz().open(str(pdf_path))
     try:
         if page_num < 1 or page_num > len(doc):
             return {"ok": False, "error": f"页码越界: {page_num}"}
